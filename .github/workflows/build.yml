@@ -1,8 +1,8 @@
-name: Concord ARM64 debug
+name: Concord five-mode ARM64 CI
 
 on:
   push:
-    branches: [concord]
+    branches: [ci-five-external]
   workflow_dispatch:
 
 permissions:
@@ -10,20 +10,20 @@ permissions:
   packages: read
 
 jobs:
-  debug:
-    if: github.ref == 'refs/heads/concord'
+  release:
+    if: github.ref == 'refs/heads/ci-five-external'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       TARGET: aarch64-linux-android
       NDK_VERSION: 28.2.13676358
     steps:
-      - name: Clone trusted concord with negotiated object format
+      - name: Clone requested CI branch with negotiated object format
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git -c credential.helper="!gh auth git-credential" clone --single-branch --branch concord --no-tags --depth=1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git -c credential.helper="!gh auth git-credential" clone --single-branch --branch ci-five-external --no-tags --depth=1 "https://github.com/${GITHUB_REPOSITORY}.git" .
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "concord moved; retry this workflow on its latest commit" >&2; exit 1; }
       - name: Set up Android and Rust
         run: |
@@ -74,7 +74,7 @@ jobs:
           cache-disabled: true
           add-job-summary: never
           build-scan-publish: false
-      - name: Assemble isolated debug variant
+      - name: Assemble optimized release variant
         env:
           GITHUB_TOKEN: ${{ secrets.MIUIX_TOKEN || github.token }}
           PACKAGES_USER: ${{ secrets.MIUIX_USER }}
@@ -84,7 +84,7 @@ jobs:
           test -x "$JAVA_HOME/bin/java"
           gradle --version
           log="$RUNNER_TEMP/gradle-concord.log"
-          if ! gradle --no-daemon --max-workers=3 --console=plain :app:testBoxDebugUnitTest :app:assembleBoxDebug > "$log" 2>&1; then
+          if ! gradle --no-daemon --max-workers=3 --console=plain :app:testBoxDebugUnitTest :app:assembleBoxRelease > "$log" 2>&1; then
             python3 - "$log" <<'PY'
           import pathlib, re, sys
           data = pathlib.Path(sys.argv[1]).read_text(errors="replace")
@@ -100,17 +100,40 @@ jobs:
             echo "::error::Gradle build failed. Only predefined diagnostic labels and source locations are published."
             exit 1
           fi
-      - name: Verify identity and packaged controller bytes
+      - name: Compress, align and sign with a disposable runner-only test certificate
         run: |
           set -euo pipefail
           shopt -s nullglob
-          apks=(app/build/outputs/apk/box/debug/*.apk)
+          apks=(app/build/outputs/apk/box/release/*.apk)
           test "${#apks[@]}" -eq 1
-          test "$(apkanalyzer manifest application-id "${apks[0]}")" = com.boxproxy.box.concord
-          python3 check_concord.py --apk "${apks[0]}" --controller "$CARGO_TARGET_DIR/$TARGET/release/boxctl"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          if [[ ! -x "$tools/apksigner" ]]; then tools="$ANDROID_HOME/build-tools/37.0.0"; fi
+          mkdir -p dist
+          apk=dist/BoxProxy-External-5Modes-ARM64-ci.apk
+          python3 - "${apks[0]}" "$RUNNER_TEMP/compact.zip" <<'PY'
+          import sys,zipfile as z
+          with z.ZipFile(sys.argv[1]) as src,z.ZipFile(sys.argv[2],"x") as dest:
+           for i in src.infolist():
+            data=src.read(i)
+            if i.filename.endswith(".dex"): i.compress_type=z.ZIP_DEFLATED
+            dest.writestr(i,data,compresslevel=9)
+          PY
+          "$tools/zipalign" -P 16 4 "$RUNNER_TEMP/compact.zip" "$RUNNER_TEMP/aligned.apk"
+          umask 077
+          export CI_PASS="$(openssl rand -hex 24)"
+          keytool -genkeypair -storetype PKCS12 -keystore "$RUNNER_TEMP/ci.p12" -storepass:env CI_PASS -alias ci -keyalg RSA -keysize 3072 -validity 3650 -dname "CN=BoxProxy CI Test"
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/ci.p12" --ks-pass env:CI_PASS --out "$apk" "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" verify --verbose --print-certs "$apk"
+          "$tools/zipalign" -c -P 16 4 "$apk"
+          test "$(apkanalyzer manifest application-id "$apk")" = com.boxproxy.box.concord
+          python3 check_concord.py --apk "$apk" --controller "$CARGO_TARGET_DIR/$TARGET/release/boxctl"
+          chmod 644 "$apk"
+          (cd dist && sha256sum *.apk > SHA256SUMS && chmod 644 SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: concord-debug-${{ github.run_id }}-${{ github.run_attempt }}
-          path: app/build/outputs/apk/box/debug/*.apk
+          name: concord-five-external-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            dist/*.apk
+            dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 7

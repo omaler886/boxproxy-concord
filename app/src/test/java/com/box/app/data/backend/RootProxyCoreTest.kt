@@ -75,10 +75,43 @@ class RootProxyCoreTest {
         assertTrue(RootProxyCore.reservedBinary(temp.root, File(temp.root, "bin/.import-123.tmp")))
     }
 
-    @Test fun onlyConcordForcesTun() {
+    @Test fun bothConcordEditionsPreserveAllFiveModes() {
         for (core in RootProxyCore.entries) {
-            assertEquals(if (core.isConcord) "tun" else "redirect", core.networkMode("redirect"))
+            for (mode in listOf("tun", "tproxy", "redirect", "mixed", "enhance")) {
+                assertEquals(mode, core.networkMode(mode))
+            }
+            if (core.isConcord) assertEquals("tun", core.networkMode("ebpf"))
         }
+    }
+
+    @Test fun launcherOnlyExitsForConfirmedUnattendedTun() {
+        for (mode in listOf("tun", "redirect", "mixed", "tproxy", "enhance", "")) {
+            for (wifi in listOf(false, true)) {
+                val eligible = LauncherPolicy.noMonitor(mode, wifi)
+                assertEquals(mode == "tun" && !wifi, eligible)
+                assertFalse(LauncherPolicy.closeUi(eligible, false, false))
+                assertFalse(LauncherPolicy.closeUi(eligible, true, true))
+                assertEquals(eligible, LauncherPolicy.closeUi(eligible, true, false))
+            }
+        }
+        assertFalse(LauncherPolicy.closeUi(false, true, false))
+    }
+
+    @Test fun externalReleaseIsEditionSpecificAndVerified() {
+        val normal = ConcordDownload(RootProxyCore.Concord)
+        val smart = ConcordDownload(RootProxyCore.ConcordSmart)
+        assertTrue(normal.base.endsWith("/android-latest"))
+        assertTrue(smart.base.endsWith("/smart-latest"))
+        assertEquals("concord-android-arm64", normal.name)
+        assertEquals("concord-smart-android-arm64", smart.name)
+        val stage = temp.newFile()
+        val hash = java.security.MessageDigest.getInstance("SHA-256").digest(sample()).joinToString("") { "%02x".format(it) }
+        val sums = "$hash  ${normal.name}\n$hash  ${normal.name}.zip\n"
+        assertTrue(normal.stage(sample().inputStream(), stage, sums))
+        assertFalse(smart.stage(sample().inputStream(), stage, sums))
+        assertFalse(normal.stage(sample().inputStream(), stage, sums + sums))
+        assertFalse(normal.stage(sample().inputStream(), stage, ""))
+        assertFalse(normal.stage(sample().apply { this[121] = 1 }.inputStream(), stage, sums))
     }
 
     // Synthetic bytes for format validation only. Nothing is executed.

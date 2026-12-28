@@ -4,6 +4,7 @@ import com.box.app.AppApplication
 import com.box.app.R
 import com.box.app.data.appText
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -81,10 +82,43 @@ object CoreUpdateRepository {
             .build()
     }
 
-    /** Only a user-confirmed, still-selected local slot may be replaced. Never infer it from a filename. */
-    suspend fun importLocalCore(core: RootProxyCore, uri: android.net.Uri): Result = withContext(Dispatchers.IO) {
+    private val releaseClient by lazy { client.newBuilder().followSslRedirects(false).build() }
+
+    private fun <T> fetchReleaseFile(url: String, read: (InputStream) -> T): T {
+        val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
+        return releaseClient.newCall(request).execute().use { response ->
+            check(response.isSuccessful) { appText(R.string.common_http_status, response.code) }
+            read(checkNotNull(response.body).byteStream())
+        }
+    }
+
+    internal suspend fun downloadConcord(core: RootProxyCore): Result {
+        val release = ConcordDownload(core)
+        return installExternal(core) { staged ->
+            val sums = fetchReleaseFile("${release.base}/SHA256SUMS") { input ->
+                val bytes = ByteArray(8193)
+                var size = 0
+                while (size < bytes.size) {
+                    val n = input.read(bytes, size, bytes.size - size)
+                    if (n <= 0) break
+                    size += n
+                }
+                require(size < bytes.size) { appText(R.string.concord_download_invalid) }
+                String(bytes, 0, size, Charsets.UTF_8)
+            }
+            check(fetchReleaseFile("${release.base}/${release.name}") { release.stage(it, staged, sums) }) {
+                appText(R.string.concord_download_invalid)
+            }
+            true
+        }
+    }
+
+    suspend fun importLocalCore(core: RootProxyCore, uri: android.net.Uri): Result = installExternal(core) { staged ->
+        AppApplication.appContext.contentResolver.openInputStream(uri)?.use { CoreBinary.stage(it, staged) } == true
+    }
+
+    private suspend fun installExternal(core: RootProxyCore, stage: (File) -> Boolean): Result = withContext(Dispatchers.IO) {
         if (!core.localImport) return@withContext Result(false, appText(R.string.common_unsupported_core))
-        val context = AppApplication.appContext
         val paths = BoxRuntimeRepository.paths()
         val target = core.binary(paths.binDir)
         var temp: File? = null
@@ -95,8 +129,9 @@ object CoreUpdateRepository {
             paths.binDir.mkdirs()
             val staged = File.createTempFile(".import-", ".tmp", paths.binDir)
             temp = staged
-            val valid = context.contentResolver.openInputStream(uri)?.use { CoreBinary.stage(it, staged) }
-            if (valid != true) return@withContext Result(false, appText(R.string.proxy_core_invalid_binary))
+            val valid = stage(staged)
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (!valid) return@withContext Result(false, appText(R.string.proxy_core_invalid_binary))
             if (BoxServiceStatusReader.currentCorePid() != null) {
                 return@withContext Result(false, appText(R.string.proxy_core_stop_first))
             }

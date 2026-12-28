@@ -379,10 +379,7 @@ impl<'a> RuleManager<'a> {
         targets: &[&str],
     ) -> Result<()> {
         for target in targets {
-            if self.config.proxy_tcp
-                && (table != "mangle"
-                    || self.config.network_mode != crate::config::NetworkMode::Enhance)
-            {
+            if self.config.proxy_tcp && (table != "mangle" || !self.enhance_redirects_tcp(family)) {
                 self.ensure_rule_append_owned(
                     family,
                     table,
@@ -422,8 +419,7 @@ impl<'a> RuleManager<'a> {
         family: Family,
         chain: &str,
     ) -> Result<()> {
-        if self.config.network_mode != crate::config::NetworkMode::Enhance && self.config.proxy_tcp
-        {
+        if !self.enhance_redirects_tcp(family) && self.config.proxy_tcp {
             self.ensure_rule_append(
                 family,
                 "mangle",

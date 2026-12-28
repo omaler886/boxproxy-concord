@@ -184,7 +184,10 @@ fn invalid_profiles_paths_and_modes_are_rejected() {
             NetworkMode::Ebpf,
         ] {
             cfg.network_mode = mode;
-            assert!(core_config::ensure_network_mode_supported(&cfg).is_err());
+            assert_eq!(
+                core_config::ensure_network_mode_supported(&cfg).is_err(),
+                mode == NetworkMode::Ebpf
+            );
         }
     }
     let mut meow = home.config("meow");
@@ -237,7 +240,11 @@ fn missing_binary_and_rejected_mode_do_not_disturb_running_state() {
         .contains("core not detected"));
     assert_eq!(fs::read_to_string(&cfg.box_pid).unwrap(), "stale");
     cfg.network_mode = NetworkMode::Redirect;
-    assert!(start(&cfg, &runner).unwrap_err().contains("Root TUN"));
+    assert!(start(&cfg, &runner)
+        .unwrap_err()
+        .contains("core not detected"));
+    cfg.network_mode = NetworkMode::Ebpf;
+    assert!(start(&cfg, &runner).unwrap_err().contains("eBPF"));
     assert_eq!(fs::read_to_string(&cfg.box_pid).unwrap(), "stale");
     stop(&cfg, &runner).unwrap();
     assert_eq!(fs::read_to_string(&cfg.box_pid).unwrap(), "stale");
@@ -248,9 +255,27 @@ fn concord_dry_run_builds_routes_without_writing_live_state() {
     let home = Home::new();
     let runner = Runner::new(true, false);
     for name in ["concord", "concord-smart"] {
-        let cfg = home.config(name);
+        let mut cfg = home.config(name);
         assert!(cfg.ipv6);
-        crate::rules::apply(&cfg, &runner).unwrap();
+        for mode in [
+            NetworkMode::Tun,
+            NetworkMode::Mixed,
+            NetworkMode::Redirect,
+            NetworkMode::Enhance,
+            NetworkMode::Tproxy,
+        ] {
+            cfg.network_mode = mode;
+            assert_eq!(cfg.manages_tun_routes(), mode.uses_tun());
+            crate::rules::apply(&cfg, &runner).unwrap();
+            println!("NO_NAT6 {name} {mode}");
+            let simulated = crate::rules::test_no_nat6(&cfg, &runner);
+            if mode == NetworkMode::Redirect {
+                assert!(simulated.unwrap_err().contains("IPv6 NAT"));
+            } else {
+                simulated.unwrap();
+            }
+            println!("END_NO_NAT6");
+        }
         assert!(!cfg.paths.state.join("runtime.iptables.json").exists());
     }
 }

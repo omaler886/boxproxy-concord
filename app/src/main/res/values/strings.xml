@@ -106,6 +106,15 @@
 
     <!-- Service -->
     <string name="service_auto_start_title">Auto Start On Boot</string>
+    <string name="launcher_tun_title">Close after TUN starts</string>
+    <string name="launcher_tun_summary">Close BoxProxy after a successful TUN start. Turn off notifications and Wi-Fi automation. Reopen the app to stop the core.</string>
+    <string name="launcher_tun_done">TUN started. Reopen BoxProxy to stop it.</string>
+    <string name="concord_external">Download or import %1$s</string>
+    <string name="concord_confirm">Replace bin/%1$s with an external ARM64 executable. Download from GitHub (omaler886/concord-android-cli) with SHA-256 verification or choose a trusted local executable. Starting it requires root.</string>
+    <string name="concord_download">Download</string>
+    <string name="concord_local">Import file</string>
+    <string name="concord_working">Preparing executable…</string>
+    <string name="concord_download_invalid">Invalid executable or SHA-256 mismatch. Try again.</string>
     <string name="service_auto_start_subtitle">Install a root boot script to start the service after boot</string>
     <string name="service_accelerated_download_title">Accelerated Download</string>
     <string name="service_accelerated_download_subtitle">Use an accelerated channel for downloads</string>

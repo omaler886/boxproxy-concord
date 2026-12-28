@@ -208,11 +208,18 @@ impl Config {
         let db_tun_device = non_empty_value(&db_data.tun_device);
         let db_fake_ip_range = non_empty_value(&db_data.fake_ip_range);
         let db_fake_ip6_range = non_empty_value(&db_data.fake_ip6_range);
-        let core_values = if core_config_values_needed(&bin_name) {
+        let mut core_values = if core_config_values_needed(&bin_name) {
             CoreConfigValues::read(&bin_name, network_mode.as_str(), &source_config_path)
         } else {
             CoreConfigValues::skipped()
         };
+        if is_concord(&bin_name) {
+            for port in [&mut core_values.tproxy_port, &mut core_values.redir_port] {
+                if port.as_deref() == Some("0") {
+                    *port = None;
+                }
+            }
+        }
         let resolved_tproxy_port = resolve_value(
             &overrides.tproxy_port,
             &db_tproxy_port,
@@ -376,8 +383,8 @@ impl Config {
     }
 
     pub fn manages_tun_routes(&self) -> bool {
-        self.network_mode == NetworkMode::Tun
-            && (self.is_concord() || self.bypass_cn_ip || self.mac_filter)
+        (self.is_concord() && self.network_mode.uses_tun())
+            || (self.network_mode == NetworkMode::Tun && (self.bypass_cn_ip || self.mac_filter))
     }
 
     pub fn core_dir(&self) -> PathBuf {
@@ -421,8 +428,8 @@ impl Config {
             &self.mac_mode,
             &["whitelist", "blacklist"],
         )?;
-        // A pure TUN profile may leave both unused transparent ports blank.
-        if self.is_concord() && self.network_mode == NetworkMode::Tun {
+        // Not all modes have both ports.
+        if self.is_concord() {
             if self.tproxy_port.is_empty() {
                 self.tproxy_port = "7893".into();
             }

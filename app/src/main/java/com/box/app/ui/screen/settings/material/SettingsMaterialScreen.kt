@@ -94,6 +94,7 @@ fun SettingsMaterialScreen(
     appLanguage: AppLanguage,
     homePanelEntryMode: HomePanelEntryMode,
     autoStartEnabled: Boolean,
+    closeAfterTunStart: Boolean,
     acceleratedDownloadEnabled: Boolean,
     acceleratedDownloadPrefix: String,
     notificationsEnabled: Boolean,
@@ -102,6 +103,7 @@ fun SettingsMaterialScreen(
     onAppLanguageChange: (AppLanguage) -> Unit,
     onHomePanelEntryModeChange: (HomePanelEntryMode) -> Unit,
     onAutoStartChange: (Boolean) -> Unit,
+    onCloseAfterTunStartChange: (Boolean) -> Unit,
     onAcceleratedDownloadChange: (Boolean) -> Unit,
     onAcceleratedDownloadPrefixChange: (String) -> Unit,
     onNotificationsEnabledChange: (Boolean) -> Unit,
@@ -263,6 +265,15 @@ fun SettingsMaterialScreen(
                         .fillMaxWidth()
                         .animateContentSize(),
                     content = buildList<@Composable () -> Unit> {
+                            add {
+                                MaterialSegmentedSwitchItem(
+                                    icon = Icons.Rounded.PowerSettingsNew,
+                                    title = stringResource(R.string.launcher_tun_title),
+                                    summary = stringResource(R.string.launcher_tun_summary),
+                                    checked = closeAfterTunStart,
+                                    onCheckedChange = onCloseAfterTunStartChange
+                                )
+                            }
                         if (BuildVariantConfig.supportsBootAutoStartSetting) {
                             add {
                                 MaterialSegmentedSwitchItem(

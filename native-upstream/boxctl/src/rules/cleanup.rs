@@ -66,6 +66,13 @@ impl<'a> RuleManager<'a> {
             }
             "mixed" => {
                 self.stop_redirect(family);
+                if self.config.is_concord()
+                    || self
+                        .runtime_env_value("bin_name")
+                        .is_some_and(|n| crate::config::is_concord(&n))
+                {
+                    self.stop_tun_bypass(family);
+                }
                 self.cleanup_forward(family);
             }
             "tun" => {

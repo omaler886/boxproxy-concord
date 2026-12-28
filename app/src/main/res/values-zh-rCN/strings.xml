@@ -106,6 +106,15 @@
 
     <!-- Service -->
     <string name="service_auto_start_title">开机自启</string>
+    <string name="launcher_tun_title">TUN 启动后退出</string>
+    <string name="launcher_tun_summary">启动成功后关闭 BoxProxy 界面，只保留核心。需使用 TUN 并关闭常驻通知和 Wi-Fi 联动。重新打开可停止。</string>
+    <string name="launcher_tun_done">TUN 已启动，重新打开 BoxProxy 可停止</string>
+    <string name="concord_external">下载或导入 %1$s</string>
+    <string name="concord_confirm">将替换 bin/%1$s，不会自动启动。可从 GitHub（omaler886/concord-android-cli）下载并核对 SHA-256，或导入可信的 ARM64 可执行文件（非压缩包）。启动时将以 Root 权限运行。</string>
+    <string name="concord_download">下载</string>
+    <string name="concord_local">本地导入</string>
+    <string name="concord_working">正在准备内核…</string>
+    <string name="concord_download_invalid">内核格式错误或 SHA-256 不匹配，请重试。</string>
     <string name="service_auto_start_subtitle">安装 Root 开机脚本，开机后自动启动服务</string>
     <string name="service_accelerated_download_title">加速下载</string>
     <string name="service_accelerated_download_subtitle">为下载资源启用加速通道</string>

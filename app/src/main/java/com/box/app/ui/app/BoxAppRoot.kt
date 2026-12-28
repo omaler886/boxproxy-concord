@@ -230,6 +230,14 @@ fun BoxAppRoot(
     val useNavigationRail = isLandscape && !settings.enableFloatingBottomBar
     val context = LocalContext.current
     val activity = LocalActivity.current
+    val onCoreStarted: (Boolean) -> Unit = { eligible ->
+        if (com.box.app.data.backend.LauncherPolicy.closeUi(eligible, settings.closeAfterTunStart, settings.notificationsEnabled) &&
+            activity != null && !activity.isFinishing && !activity.isDestroyed
+        ) {
+            Toast.makeText(context, R.string.launcher_tun_done, Toast.LENGTH_SHORT).show()
+            activity.finishAndRemoveTask()
+        }
+    }
     val scope = rememberCoroutineScope()
     var showWelcomeOnboarding by rememberSaveable {
         mutableStateOf(!settings.welcomeOnboardingShown)
@@ -317,9 +325,17 @@ fun BoxAppRoot(
     }
     LaunchedEffect(Unit) {
         LatencyTargetsRepository.init(context.applicationContext)
-        HomeServiceRepository.start()
-        HomeNetSpeedRepository.start(settings.useNetSpeedClashApi)
         SubStoreRepository.start()
+        try {
+            kotlinx.coroutines.coroutineScope {
+                launch { HomeServiceRepository.start() }
+                launch { HomeNetSpeedRepository.start(settings.useNetSpeedClashApi) }
+            }
+        } finally {
+            withContext(kotlinx.coroutines.NonCancellable) {
+                com.box.app.data.backend.RootShellExecutor.releaseIdle()
+            }
+        }
     }
     LaunchedEffect(settings.useNetSpeedClashApi) {
         HomeNetSpeedRepository.setUseClashApi(settings.useNetSpeedClashApi)
@@ -594,6 +610,7 @@ fun BoxAppRoot(
                                         bottomPadding = bottomPadding,
                                         sideRailActive = useNavigationRail,
                                         isPageActive = isPageActive,
+                                        onCoreStarted = onCoreStarted,
                                         useNetSpeedClashApi = settings.useNetSpeedClashApi,
                                         useSubscriptionClashApi = settings.useSubscriptionClashApi,
                                         onOpenProxyConfig = { navigator.push(BoxAppRoute.ProxyConfig) },
@@ -624,6 +641,7 @@ fun BoxAppRoot(
                                 UiMode.Miuix -> HomeMiuixScreen(
                                     bottomPadding = bottomPadding,
                                     isPageActive = isPageActive,
+                                    onCoreStarted = onCoreStarted,
                                     useNetSpeedClashApi = settings.useNetSpeedClashApi,
                                     useSubscriptionClashApi = settings.useSubscriptionClashApi,
                                     onOpenProxyConfig = { navigator.push(BoxAppRoute.ProxyConfig) },
@@ -731,6 +749,8 @@ fun BoxAppRoot(
                                         appLanguage = settings.appLanguage,
                                         homePanelEntryMode = settings.homePanelEntryMode,
                                         autoStartEnabled = serviceAutoStartEnabled,
+                                        closeAfterTunStart = settings.closeAfterTunStart,
+                                        onCloseAfterTunStartChange = repository::setCloseAfterTunStart,
                                         acceleratedDownloadEnabled = serviceAcceleratedDownloadEnabled,
                                         acceleratedDownloadPrefix = serviceAcceleratedDownloadPrefix,
                                         notificationsEnabled = settings.notificationsEnabled,
@@ -764,6 +784,8 @@ fun BoxAppRoot(
                                     appLanguage = settings.appLanguage,
                                     homePanelEntryMode = settings.homePanelEntryMode,
                                     autoStartEnabled = serviceAutoStartEnabled,
+                                    closeAfterTunStart = settings.closeAfterTunStart,
+                                    onCloseAfterTunStartChange = repository::setCloseAfterTunStart,
                                     acceleratedDownloadEnabled = serviceAcceleratedDownloadEnabled,
                                     acceleratedDownloadPrefix = serviceAcceleratedDownloadPrefix,
                                     notificationsEnabled = settings.notificationsEnabled,
@@ -1644,4 +1666,3 @@ private fun applyEnableOnBackInvokedCallback(
         method.invoke(appInfo, enabled)
     }
 }
-

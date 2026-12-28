@@ -29,7 +29,13 @@ def audit_package(path, controller):
         require(apk.testzip() is None, "invalid APK archive")
         targets = [n for n in apk.namelist() if n.startswith("assets/boxctl/") and n.endswith("/boxctl")]
         require(len(targets) == 1, "missing or ambiguous controller asset")
+        for entry in apk.namelist():
+            require(not entry.startswith("assets/concord/"), "bundled core: " + entry)
+            if entry.startswith("assets/") and entry not in (targets[0], "assets/boxctl/arm64-v8a/boxbpf"):
+                with apk.open(entry) as stream:
+                    require(stream.read(4) != b"\x7fELF", "unexpected executable: " + entry)
         elf = apk.read(targets[0])
+        require(b"box-concord-dns" in elf, "legacy TUN-only controller")
         require(elf[:6] == b"\x7fELF\x02\x01" and elf[18:20] == bytes([183, 0]), "expected ARM64 controller")
         require(elf == controller.read_bytes(), "APK contains a stale or different boxctl")
         dex = [apk.read(n) for n in apk.namelist() if re.fullmatch(r"classes[0-9]*[.]dex", n)]
@@ -44,6 +50,13 @@ def main():
     ap.add_argument("--apk", type=Path)
     ap.add_argument("--controller", type=Path)
     args = ap.parse_args()
+    for theme in ("material", "miuix"):
+        screen = KOTLIN / "ui/screen/settings" / theme / f"ProxyConfig{theme.capitalize()}Screen.kt"
+        require("val availableModes = RootProxyRunMode.entries" in screen.read_text(encoding="utf-8"),
+                f"{theme}: missing five-mode selector")
+    app = code(KOTLIN, "kt")
+    require("downloadConcord(core)" in app and "installBundledIfMissing" not in app,
+            "expected explicit external download only")
     require(bool(args.apk) == bool(args.controller), "supply --apk and --controller together")
     for name, src in [("Android", code(KOTLIN, "kt")), ("boxctl", code(RUST, "rs"))]:
         for core in (*FLAVORS, "meow", "mihomo", "sing-box", "xray"):

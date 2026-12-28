@@ -88,16 +88,36 @@ internal fun rememberCoreImport(core: RootProxyCore): CoreImportAction {
             }
         }
     }
-    val status = stringResource(if (installed) R.string.tools_update_core_status_installed else R.string.tools_update_core_status_not_installed)
-    val title = stringResource(R.string.proxy_core_import, core.label())
+    val status = stringResource(when {
+        busy -> R.string.concord_working
+        installed -> R.string.tools_update_core_status_installed
+        else -> R.string.tools_update_core_status_not_installed
+    })
+    val title = stringResource(if (core.isConcord) R.string.concord_external else R.string.proxy_core_import, core.label())
     val details = stringResource(R.string.proxy_core_import_details, status, core.settingValue)
     return CoreImportAction(title, details) {
         if (core.localImport && !busy && pending == null) {
             android.app.AlertDialog.Builder(context)
                 .setTitle(title)
-                .setMessage(context.getString(R.string.proxy_core_import_confirm, core.settingValue))
+                .setMessage(context.getString(if (core.isConcord) R.string.concord_confirm else R.string.proxy_core_import_confirm, core.settingValue))
+                .apply {
+                    if (core.isConcord) setNeutralButton(R.string.concord_download) { _, _ ->
+                        if (!busy && pending == null) {
+                            busy = true
+                            scope.launch {
+                                try {
+                                    val result = CoreUpdateRepository.downloadConcord(core)
+                                    Toast.makeText(context, result.output, Toast.LENGTH_LONG).show()
+                                    revision++
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        }
+                    }
+                }
                 .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(android.R.string.ok) { _, _ ->
+                .setPositiveButton(if (core.isConcord) R.string.concord_local else android.R.string.ok) { _, _ ->
                     pending = core.settingValue
                     launcher.launch(arrayOf("*/*"))
                 }.show()

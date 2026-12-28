@@ -117,7 +117,7 @@ fun ProxyConfigMiuixScreen(
     var switchingCore by remember { mutableStateOf(false) }
     val availableCores = RootProxyCore.menuEntries
     val binaryImport = rememberCoreImport(selectedCore)
-    val availableModes = if (selectedCore.isConcord) listOf(RootProxyRunMode.Tun) else RootProxyRunMode.entries
+    val availableModes = RootProxyRunMode.entries
     var pendingConfigCore by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     val enableBlur = LocalEnableBlur.current
     val blurBackdrop = rememberMiuixBlurBackdrop(
@@ -361,7 +361,7 @@ fun ProxyConfigMiuixScreen(
                                     }
                                     OverlayDropdownPreference(
                                         title = stringResource(R.string.proxy_mode_title),
-                                        items = availableModes.map { if (selectedCore.isConcord) stringResource(R.string.proxy_core_tun) else it.label() },
+                                        items = availableModes.map { it.label() },
                                         selectedIndex = availableModes.indexOf(selectedMode),
                                         onSelectedIndexChange = {
                                             val nextMode = availableModes[it]

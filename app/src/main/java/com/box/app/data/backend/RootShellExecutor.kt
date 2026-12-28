@@ -218,6 +218,15 @@ object RootShellExecutor {
         }
     }
 
+    /** Never interrupt a script or another tile performing a command. */
+    suspend fun releaseIdle() = withContext(Dispatchers.IO) {
+        sessionsMutex.withLock {
+            val idle = sessions.filterNot { it.mutex.isLocked }
+            sessions.removeAll(idle.toSet())
+            idle.forEach(::closeSession)
+        }
+    }
+
     suspend fun closeAll() {
         sessionsMutex.withLock {
             sessions.forEach(::closeSession)

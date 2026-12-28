@@ -42,14 +42,11 @@ pub fn sync(config: &Config) -> Result<()> {
 }
 
 pub(crate) fn ensure_network_mode_supported(config: &Config) -> Result<()> {
-    if config.is_concord() && matches!(config.tun_device.as_str(), "lo" | "." | "..") {
+    if config.is_concord()
+        && config.network_mode.uses_tun()
+        && matches!(config.tun_device.as_str(), "lo" | "." | "..")
+    {
         return Err("invalid Concord TUN device".into());
-    }
-    if config.is_concord() && config.network_mode != crate::config::NetworkMode::Tun {
-        return Err(format!(
-            "{} requires externally managed Root TUN mode",
-            config.bin_name
-        ));
     }
     if config.network_mode == crate::config::NetworkMode::Ebpf && config.bin_name != "sing-box" {
         return Err("eBPF network mode is only supported by sing-box".to_string());

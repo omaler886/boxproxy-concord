@@ -91,10 +91,7 @@ impl<'a> RuleManager<'a> {
         mut base_for_proto: impl FnMut(&str) -> Option<Vec<String>>,
     ) -> Result<()> {
         for proto in ["tcp", "udp"] {
-            if proto == "tcp"
-                && (self.config.network_mode == crate::config::NetworkMode::Enhance
-                    || !self.config.proxy_tcp)
-            {
+            if proto == "tcp" && (self.enhance_redirects_tcp(family) || !self.config.proxy_tcp) {
                 continue;
             }
             if proto == "udp" && !self.config.proxy_udp {
@@ -286,8 +283,7 @@ impl<'a> RuleManager<'a> {
                 self.append_redirect_dispatch_rule(family, chain, args)
             }
             ProxyAction::Mark => {
-                if proto == "tcp" && self.config.network_mode == crate::config::NetworkMode::Enhance
-                {
+                if proto == "tcp" && self.enhance_redirects_tcp(family) {
                     return Ok(());
                 }
                 args.extend([
@@ -326,8 +322,7 @@ impl<'a> RuleManager<'a> {
                 self.append_redirect_dispatch_rule(family, chain, args)
             }
             ProxyAction::Mark => {
-                if proto == "tcp" && self.config.network_mode == crate::config::NetworkMode::Enhance
-                {
+                if proto == "tcp" && self.enhance_redirects_tcp(family) {
                     return Ok(());
                 }
                 let mut args = args;

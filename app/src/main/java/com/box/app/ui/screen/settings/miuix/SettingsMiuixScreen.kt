@@ -90,6 +90,7 @@ fun SettingsMiuixScreen(
     appLanguage: AppLanguage,
     homePanelEntryMode: HomePanelEntryMode,
     autoStartEnabled: Boolean,
+    closeAfterTunStart: Boolean,
     acceleratedDownloadEnabled: Boolean,
     acceleratedDownloadPrefix: String,
     notificationsEnabled: Boolean,
@@ -98,6 +99,7 @@ fun SettingsMiuixScreen(
     onAppLanguageChange: (AppLanguage) -> Unit,
     onHomePanelEntryModeChange: (HomePanelEntryMode) -> Unit,
     onAutoStartChange: (Boolean) -> Unit,
+    onCloseAfterTunStartChange: (Boolean) -> Unit,
     onAcceleratedDownloadChange: (Boolean) -> Unit,
     onAcceleratedDownloadPrefixChange: (String) -> Unit,
     onNotificationsEnabledChange: (Boolean) -> Unit,
@@ -257,6 +259,18 @@ fun SettingsMiuixScreen(
                                 .padding(bottom = 12.dp)
                                 .fillMaxWidth()
                         ) {
+                                SwitchPreference(
+                                    title = stringResource(R.string.launcher_tun_title),
+                                    summary = stringResource(R.string.launcher_tun_summary),
+                                    startAction = {
+                                        MiuixPreferenceStartIcon(
+                                            imageVector = Icons.Rounded.PowerSettingsNew,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    checked = closeAfterTunStart,
+                                    onCheckedChange = onCloseAfterTunStartChange
+                                )
                             if (BuildVariantConfig.supportsBootAutoStartSetting) {
                                 SwitchPreference(
                                     title = stringResource(R.string.service_auto_start_title),

@@ -143,6 +143,7 @@ private fun formatUptimeText(
 fun HomeMiuixScreen(
     bottomPadding: Dp = 0.dp,
     isPageActive: Boolean = true,
+    onCoreStarted: (Boolean) -> Unit = {},
     useNetSpeedClashApi: Boolean = false,
     useSubscriptionClashApi: Boolean = false,
     onOpenProxyConfig: () -> Unit = {},
@@ -409,6 +410,7 @@ fun HomeMiuixScreen(
                                 val result = HomeServiceControlRepository.startService()
                                 if (result.isSuccess) {
                                     transitionAction = HomeServiceTransitionAction.Start
+                                    onCoreStarted(result.closeAfterLaunch)
                                 } else {
                                     transitionAction = null
                                     Toast.makeText(
@@ -468,6 +470,7 @@ fun HomeMiuixScreen(
                                 val result = HomeServiceControlRepository.restartService()
                                 if (result.isSuccess) {
                                     transitionAction = HomeServiceTransitionAction.Restart
+                                    onCoreStarted(result.closeAfterLaunch)
                                 } else {
                                     transitionAction = null
                                     Toast.makeText(

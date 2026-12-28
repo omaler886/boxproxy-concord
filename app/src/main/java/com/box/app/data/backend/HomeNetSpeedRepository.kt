@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -124,8 +125,7 @@ object HomeNetSpeedRepository {
     private val _apiStatus = MutableStateFlow(ApiStatus())
     val apiStatus: StateFlow<ApiStatus> = _apiStatus.asStateFlow()
 
-    @Volatile
-    private var started = false
+    private val poller = kotlinx.coroutines.sync.Mutex()
 
     @Volatile
     private var useClashApi = false
@@ -138,11 +138,9 @@ object HomeNetSpeedRepository {
     private var historyIndex = 0L
     private val previousConnectionsMap = mutableMapOf<String, Pair<Long, Long>>()
 
-    fun start(initialUseClashApi: Boolean) {
-        useClashApi = initialUseClashApi
-        if (started) return
-        started = true
-        scope.launch {
+    suspend fun start(initialUseClashApi: Boolean) = withContext(Dispatchers.IO) {
+        poller.withLock {
+            useClashApi = initialUseClashApi
             while (isActive) {
                 refreshOnce()
                 delay(SAMPLE_INTERVAL_MS)

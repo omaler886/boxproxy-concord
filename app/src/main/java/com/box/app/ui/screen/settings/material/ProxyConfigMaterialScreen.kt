@@ -124,7 +124,7 @@ fun ProxyConfigMaterialScreen(
     var switchingCore by remember { mutableStateOf(false) }
     val availableCores = RootProxyCore.menuEntries
     val binaryImport = rememberCoreImport(selectedCore)
-    val availableModes = if (selectedCore.isConcord) listOf(RootProxyRunMode.Tun) else RootProxyRunMode.entries
+    val availableModes = RootProxyRunMode.entries
     var pendingConfigCore by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
 
     fun applyLoaded(data: BasicProxyConfig) {
@@ -379,7 +379,7 @@ fun ProxyConfigMaterialScreen(
                             add {
                                 ProxyDropdownSettingItem(
                                     title = stringResource(R.string.proxy_mode_title),
-                                    selectedText = if (selectedCore.isConcord) stringResource(R.string.proxy_core_tun) else selectedMode.label(),
+                                    selectedText = selectedMode.label(),
                                     expanded = showModeMenu,
                                     onExpandedChange = { showModeMenu = it }
                                 ) {

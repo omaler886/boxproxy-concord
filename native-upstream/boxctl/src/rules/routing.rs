@@ -6,7 +6,7 @@ impl<'a> RuleManager<'a> {
         family: Family,
         capabilities: &Capabilities,
     ) -> Result<()> {
-        if self.config.network_mode == crate::config::NetworkMode::Enhance
+        if self.enhance_redirects_tcp(family)
             || !capabilities.socket_match
             || !self.tproxy_performance_chain_enabled(capabilities)
         {
@@ -55,7 +55,7 @@ impl<'a> RuleManager<'a> {
     ) -> Result<()> {
         if family != Family::V6
             || self.config.fake_ip6_range.trim().is_empty()
-            || !matches!(self.config.bin_name.as_str(), "mihomo" | "meow")
+            || !crate::config::is_clash_core(&self.config.bin_name)
         {
             return Ok(());
         }
@@ -63,9 +63,7 @@ impl<'a> RuleManager<'a> {
         let range = self.config.fake_ip6_range.trim();
         match action {
             ProxyAction::Tproxy => {
-                if self.config.network_mode != crate::config::NetworkMode::Enhance
-                    && self.config.proxy_tcp
-                {
+                if !self.enhance_redirects_tcp(family) && self.config.proxy_tcp {
                     self.append_tproxy_dispatch_rule(
                         family,
                         chain,
@@ -81,9 +79,7 @@ impl<'a> RuleManager<'a> {
                 }
             }
             ProxyAction::Mark => {
-                if self.config.network_mode != crate::config::NetworkMode::Enhance
-                    && self.config.proxy_tcp
-                {
+                if !self.enhance_redirects_tcp(family) && self.config.proxy_tcp {
                     self.ensure_rule_append(
                         family,
                         "mangle",
@@ -338,6 +334,122 @@ impl<'a> RuleManager<'a> {
         self.ip_ignore(family, &["route", "flush", "table", TPROXY_TABLE]);
     }
 
+    // ICE learns a source at connect(), before OUTPUT marks exist. Only use
+    // this for full-device policy, never turn an app/CN bypass into capture.
+    fn initial_routes(family: Family) -> &'static [&'static [&'static str]] {
+        match family {
+            Family::V4 => &[&[
+                "pref",
+                "9998",
+                "from",
+                "0.0.0.0/32",
+                "iif",
+                "lo",
+                "uidrange",
+                "10000-19999",
+                "lookup",
+                TUN_ROUTE_TABLE,
+            ]],
+            // IPv6 skips source-specific rules until it has a source. Bound
+            // sockets continue with Android netd, unbound ones select TUN.
+            Family::V6 => &[
+                &[
+                    "pref",
+                    "9998",
+                    "from",
+                    "::/1",
+                    "iif",
+                    "lo",
+                    "uidrange",
+                    "10000-19999",
+                    "goto",
+                    "10000",
+                ],
+                &[
+                    "pref",
+                    "9998",
+                    "from",
+                    "8000::/1",
+                    "iif",
+                    "lo",
+                    "uidrange",
+                    "10000-19999",
+                    "goto",
+                    "10000",
+                ],
+                &[
+                    "pref",
+                    "9999",
+                    "iif",
+                    "lo",
+                    "uidrange",
+                    "10000-19999",
+                    "lookup",
+                    TUN_ROUTE_TABLE,
+                ],
+            ],
+        }
+    }
+
+    fn source_route_cleanup(&self, family: Family) {
+        let marker = self
+            .config
+            .paths
+            .state
+            .join(format!("concord-src-{family:?}"));
+        if self.runner.dry_run() || !marker.is_file() {
+            return;
+        }
+        for args in Self::initial_routes(family).iter().rev() {
+            let mut cmd = vec!["rule", "del"];
+            cmd.extend_from_slice(args);
+            self.ip_ignore(family, &cmd);
+        }
+        let _ = fs::remove_file(marker);
+    }
+
+    fn source_route_apply(&self, family: Family) -> Result<()> {
+        if !self.config.is_concord()
+            || self.config.proxy_mode.as_str() != "core"
+            || self.config.bypass_cn_ip
+            || !self.config.proxy_udp
+            || !self.config.proxy_tcp
+        {
+            return Ok(());
+        }
+        if !self.runner.dry_run() {
+            for pref in if family == Family::V6 {
+                &["9998", "9999"][..]
+            } else {
+                &["9998"][..]
+            } {
+                let out = self
+                    .ip_rule_output(family, &["rule", "show", "pref", pref])
+                    .ok_or("cannot check initial route priority")?;
+                if !out.trim().is_empty() {
+                    return Err(format!("initial route priority {pref} occupied"));
+                }
+            }
+            fs::write(
+                self.config
+                    .paths
+                    .state
+                    .join(format!("concord-src-{family:?}")),
+                b"v1",
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        for args in Self::initial_routes(family) {
+            let mut cmd = vec!["rule", "add"];
+            cmd.extend_from_slice(args);
+            if let Err(e) = self.ip_required(family, &cmd) {
+                self.source_route_cleanup(family);
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn apply_tun_route_rules(&self, family: Family) -> Result<()> {
         self.ensure_ip_rule(family, TUN_BYPASS_MARK, "main", TUN_BYPASS_PREF)?;
         self.ensure_ip_rule(family, TUN_ROUTE_MARK, TUN_ROUTE_TABLE, TUN_ROUTE_PREF)?;
@@ -352,10 +464,12 @@ impl<'a> RuleManager<'a> {
                 "table",
                 TUN_ROUTE_TABLE,
             ],
-        )
+        )?;
+        self.source_route_apply(family)
     }
 
     pub(super) fn cleanup_tun_route_rules(&self, family: Family) {
+        self.source_route_cleanup(family);
         self.del_ip_rule_if_exists(family, LEGACY_TUN_BYPASS_MARK, "main", TUN_BYPASS_PREF);
         self.del_ip_rule_if_exists(family, TUN_BYPASS_MARK, "main", TUN_BYPASS_PREF);
         self.del_ip_rule_if_exists(family, TUN_ROUTE_MARK, TUN_ROUTE_TABLE, TUN_ROUTE_PREF);

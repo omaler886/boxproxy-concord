@@ -79,6 +79,16 @@ pub fn clear(config: &Config, runner: &Runner) -> Result<()> {
     RuleManager::new(config, runner).clear()
 }
 
+#[cfg(test)]
+pub(crate) fn test_no_nat6(config: &Config, runner: &Runner) -> Result<()> {
+    assert!(runner.dry_run());
+    let manager = RuleManager::new(config, runner);
+    let mut caps = manager.probe_capabilities_raw();
+    caps.ip6_nat = false;
+    manager.capabilities.set(caps).unwrap();
+    manager.apply()
+}
+
 pub fn renew(config: &Config, runner: &Runner) -> Result<()> {
     crate::core_config::ensure_network_mode_supported(config)?;
     let manager = RuleManager::new(config, runner);
@@ -114,7 +124,7 @@ impl<'a> RuleManager<'a> {
     }
 
     fn apply(&self) -> Result<()> {
-        if self.config.is_concord() {
+        if self.config.is_concord() && self.config.network_mode == crate::config::NetworkMode::Tun {
             self.wait_tun_ready()?;
         }
         fs::create_dir_all(&self.config.paths.state)
@@ -131,6 +141,13 @@ impl<'a> RuleManager<'a> {
             LogKey::CoreConfigRead,
             &logger::core_config_args(self.config),
         );
+        if self.config.is_concord()
+            && self.config.ipv6
+            && !capabilities.ip6_nat
+            && self.config.network_mode == crate::config::NetworkMode::Redirect
+        {
+            return Err("Redirect requires IPv6 NAT; choose Mixed or TProxy for dual stack".into());
+        }
         self.log_apply_context(&context, capabilities);
         self.cleanup_vendor_firewall_if_needed();
         self.cleanup_iptables_for_mode(&self.cleanup_mode_for_apply());
@@ -330,7 +347,7 @@ impl<'a> RuleManager<'a> {
                 );
                 Ok(())
             }
-            Err(err) if family == Family::V6 => {
+            Err(err) if family == Family::V6 && !self.config.is_concord() => {
                 logger::warn_key(
                     self.config,
                     LogKey::FamilyRulesSkipped,
@@ -359,8 +376,50 @@ impl<'a> RuleManager<'a> {
         }
     }
 
+    // Mangle is evaluated before NAT. Keep both DNS transports on the TUN,
+    // but leave ordinary TCP unmarked for REDIRECT wherever NAT exists.
+    fn mixed_skip_tcp(&self, family: Family, chain: &str) -> Result<()> {
+        if self.config.is_concord() && self.config.network_mode == crate::config::NetworkMode::Mixed
+        {
+            if family == Family::V4 || self.probe_capabilities().ip6_nat || !self.config.proxy_tcp {
+                self.ensure_rule_append(family, "mangle", chain, &["-p", "tcp", "-j", "RETURN"])?;
+            }
+            if !self.config.proxy_udp {
+                self.ensure_rule_append(family, "mangle", chain, &["-p", "udp", "-j", "RETURN"])?;
+            }
+        }
+        Ok(())
+    }
+
+    fn enhance_redirects_tcp(&self, family: Family) -> bool {
+        self.config.network_mode == crate::config::NetworkMode::Enhance
+            && !(self.config.is_concord()
+                && family == Family::V6
+                && !self.probe_capabilities().ip6_nat)
+    }
+
+    fn skip_tun_dns_in_nat(&self, family: Family, chain: &str) -> Result<()> {
+        if self.config.is_concord()
+            && self.config.network_mode == crate::config::NetworkMode::Mixed
+            && self.dns_tcp_enabled()
+            && !self.dns_mode_is_disable()
+        {
+            self.ensure_rule_append(
+                family,
+                "nat",
+                chain,
+                &["-p", "tcp", "--dport", "53", "-j", "RETURN"],
+            )?;
+        }
+        Ok(())
+    }
+
     fn apply_mixed_family(&self, family: Family, context: &RuleContext) -> Result<()> {
-        self.forward(family, true)?;
+        if self.config.is_concord() {
+            self.apply_tun_family(family, context)?;
+        } else {
+            self.forward(family, true)?;
+        }
         self.apply_redirect_family(family, context)
     }
 
@@ -380,7 +439,7 @@ impl<'a> RuleManager<'a> {
                 );
                 Ok(())
             }
-            Err(err) if family == Family::V6 => {
+            Err(err) if family == Family::V6 && !self.config.is_concord() => {
                 logger::warn_key(
                     self.config,
                     LogKey::FamilyRulesSkipped,
@@ -500,7 +559,7 @@ impl<'a> RuleManager<'a> {
         self.setup_tproxy_divert_chain(family, capabilities)?;
         self.apply_quic_block_rules(family);
 
-        if self.config.network_mode != crate::config::NetworkMode::Enhance {
+        if !self.enhance_redirects_tcp(family) {
             self.apply_loopback_reject_rule(family, &self.config.tproxy_port, context);
         }
 
@@ -538,10 +597,12 @@ impl<'a> RuleManager<'a> {
         )?;
         self.append_tun_external_interface_policy_rules(family, pre_chain)?;
         self.append_tun_dns_rules(family, pre_chain)?;
+        self.mixed_skip_tcp(family, pre_chain)?;
         self.append_tun_bypass_destination_rules(family, pre_chain)?;
 
         self.append_tun_core_bypass_rules(family, out_chain, context)?;
         self.append_tun_dns_rules(family, out_chain)?;
+        self.mixed_skip_tcp(family, out_chain)?;
         self.append_cnip_force_proxy_tun_rules(family, out_chain, context)?;
         self.append_tun_proxy_mode_rules(family, out_chain, context)?;
         self.append_tun_bypass_destination_rules(family, out_chain)?;
@@ -562,6 +623,7 @@ impl<'a> RuleManager<'a> {
     fn setup_redirect_external_chain(&self, family: Family, context: &RuleContext) -> Result<()> {
         self.setup_external_chain_common(family, "nat", "BOX_EXTERNAL")?;
         self.apply_redirect_reply_bypass_rules(family, "BOX_EXTERNAL")?;
+        self.skip_tun_dns_in_nat(family, "BOX_EXTERNAL")?;
         self.ensure_dns_nat_hijack(family, context)?;
         self.append_common_bypass_rules(family, "nat", "BOX_EXTERNAL")?;
         self.apply_ignored_external_interfaces(family, "nat", "BOX_EXTERNAL")?;
@@ -573,6 +635,7 @@ impl<'a> RuleManager<'a> {
     fn setup_redirect_local_chain(&self, family: Family, context: &RuleContext) -> Result<()> {
         self.setup_local_chain_common(family, "nat", "BOX_LOCAL", context)?;
         self.apply_redirect_reply_bypass_rules(family, "BOX_LOCAL")?;
+        self.skip_tun_dns_in_nat(family, "BOX_LOCAL")?;
         self.append_cnip_force_proxy_local_rules(
             family,
             "nat",
@@ -646,8 +709,7 @@ impl<'a> RuleManager<'a> {
         self.add_perf_chain_jumps(family, "mangle", "BOX_EXTERNAL", &[ip_chain, if_chain])?;
         self.append_tproxy_perf_connmark_rules(family, "BOX_EXTERNAL")?;
 
-        if self.config.network_mode != crate::config::NetworkMode::Enhance && self.config.proxy_tcp
-        {
+        if !self.enhance_redirects_tcp(family) && self.config.proxy_tcp {
             self.append_tproxy_dispatch_rule(
                 family,
                 "BOX_EXTERNAL",
@@ -700,8 +762,7 @@ impl<'a> RuleManager<'a> {
         self.apply_mangle_dns_rules(family, "BOX_LOCAL", ProxyAction::Mark)?;
         self.append_tproxy_perf_connmark_rules(family, "BOX_LOCAL")?;
 
-        if self.config.network_mode != crate::config::NetworkMode::Enhance && self.config.proxy_tcp
-        {
+        if !self.enhance_redirects_tcp(family) && self.config.proxy_tcp {
             self.ensure_rule_append(
                 family,
                 "mangle",

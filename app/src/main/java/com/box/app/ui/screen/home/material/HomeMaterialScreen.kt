@@ -133,6 +133,7 @@ fun HomeMaterialScreen(
     bottomPadding: Dp = 0.dp,
     sideRailActive: Boolean = false,
     isPageActive: Boolean = true,
+    onCoreStarted: (Boolean) -> Unit = {},
     useNetSpeedClashApi: Boolean = false,
     useSubscriptionClashApi: Boolean = false,
     onOpenProxyConfig: () -> Unit = {},
@@ -373,6 +374,7 @@ fun HomeMaterialScreen(
                             val result = HomeServiceControlRepository.startService()
                             if (result.isSuccess) {
                                 transitionAction = HomeServiceTransitionAction.Start
+                                onCoreStarted(result.closeAfterLaunch)
                             } else {
                                 transitionAction = null
                                 Toast.makeText(
@@ -432,6 +434,7 @@ fun HomeMaterialScreen(
                             val result = HomeServiceControlRepository.restartService()
                             if (result.isSuccess) {
                                 transitionAction = HomeServiceTransitionAction.Restart
+                                onCoreStarted(result.closeAfterLaunch)
                             } else {
                                 transitionAction = null
                                 Toast.makeText(

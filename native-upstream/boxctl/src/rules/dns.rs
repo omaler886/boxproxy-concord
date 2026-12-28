@@ -2,6 +2,10 @@ use super::*;
 
 impl<'a> RuleManager<'a> {
     pub(super) fn dns_mode_is_redirect(&self) -> bool {
+        if self.config.is_concord() {
+            return self.config.network_mode == crate::config::NetworkMode::Redirect
+                && !self.dns_mode_is_disable();
+        }
         self.config.dns_hijack_mode == "redirect"
     }
 
@@ -211,8 +215,7 @@ impl<'a> RuleManager<'a> {
     }
 
     pub(super) fn append_dns_return_rules(&self, family: Family, chain: &str) -> Result<()> {
-        if self.config.network_mode != crate::config::NetworkMode::Enhance && self.dns_tcp_enabled()
-        {
+        if !self.enhance_redirects_tcp(family) && self.dns_tcp_enabled() {
             self.ensure_rule_append(
                 family,
                 "mangle",
@@ -232,10 +235,7 @@ impl<'a> RuleManager<'a> {
     }
 
     pub(super) fn append_dns_tproxy_rules(&self, family: Family, chain: &str) -> Result<()> {
-        if self.config.network_mode != crate::config::NetworkMode::Enhance
-            && self.dns_tcp_enabled()
-            && self.config.proxy_tcp
-        {
+        if !self.enhance_redirects_tcp(family) && self.dns_tcp_enabled() && self.config.proxy_tcp {
             self.append_tproxy_dispatch_rule(
                 family,
                 chain,
@@ -253,10 +253,7 @@ impl<'a> RuleManager<'a> {
     }
 
     pub(super) fn append_dns_mark_rules(&self, family: Family, chain: &str) -> Result<()> {
-        if self.config.network_mode != crate::config::NetworkMode::Enhance
-            && self.dns_tcp_enabled()
-            && self.config.proxy_tcp
-        {
+        if !self.enhance_redirects_tcp(family) && self.dns_tcp_enabled() && self.config.proxy_tcp {
             self.ensure_rule_append(
                 family,
                 "mangle",

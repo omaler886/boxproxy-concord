@@ -144,6 +144,7 @@ data class AppSettings(
     val appLanguage: AppLanguage = AppLanguage.System,
     val homePanelEntryMode: HomePanelEntryMode = HomePanelEntryMode.ProxySelector,
     val autoStartEnabled: Boolean = false,
+    val closeAfterTunStart: Boolean = true,
     val acceleratedDownloadEnabled: Boolean = false,
     val acceleratedDownloadPrefix: String = "",
     val notificationsEnabled: Boolean = false,
@@ -213,6 +214,10 @@ class AppSettingsRepository(context: Context) {
 
     fun setHomePanelEntryMode(mode: HomePanelEntryMode) = update {
         copy(homePanelEntryMode = mode)
+    }
+
+    fun setCloseAfterTunStart(enabled: Boolean) = update {
+        copy(closeAfterTunStart = enabled)
     }
 
     fun setAutoStartEnabled(enabled: Boolean) = update {
@@ -385,6 +390,7 @@ class AppSettingsRepository(context: Context) {
                 prefs.getString(KEY_HOME_PANEL_ENTRY_MODE, HomePanelEntryMode.ProxySelector.value)
             ),
             autoStartEnabled = prefs.getBoolean(KEY_AUTO_START_ENABLED, false),
+            closeAfterTunStart = prefs.getBoolean(KEY_CLOSE_AFTER_TUN_START, true),
             acceleratedDownloadEnabled = prefs.getBoolean(KEY_ACCELERATED_DOWNLOAD_ENABLED, false),
             acceleratedDownloadPrefix = prefs.getString(KEY_ACCELERATED_DOWNLOAD_PREFIX, null).orEmpty(),
             notificationsEnabled = prefs.getBoolean(KEY_NOTIFICATIONS_ENABLED, false),
@@ -459,6 +465,7 @@ class AppSettingsRepository(context: Context) {
             .putString(KEY_APP_LANGUAGE, settings.appLanguage.value)
             .putString(KEY_HOME_PANEL_ENTRY_MODE, settings.homePanelEntryMode.value)
             .putBoolean(KEY_AUTO_START_ENABLED, settings.autoStartEnabled)
+            .putBoolean(KEY_CLOSE_AFTER_TUN_START, settings.closeAfterTunStart)
             .putBoolean(KEY_ACCELERATED_DOWNLOAD_ENABLED, settings.acceleratedDownloadEnabled)
             .putString(KEY_ACCELERATED_DOWNLOAD_PREFIX, settings.acceleratedDownloadPrefix)
             .putBoolean(KEY_NOTIFICATIONS_ENABLED, settings.notificationsEnabled)
@@ -516,6 +523,7 @@ class AppSettingsRepository(context: Context) {
         const val KEY_APP_LANGUAGE = "app_language"
         const val KEY_HOME_PANEL_ENTRY_MODE = "home_panel_entry_mode"
         const val KEY_AUTO_START_ENABLED = "auto_start_enabled"
+        const val KEY_CLOSE_AFTER_TUN_START = "close_after_tun_start"
         const val KEY_ACCELERATED_DOWNLOAD_ENABLED = "accelerated_download_enabled"
         const val KEY_ACCELERATED_DOWNLOAD_PREFIX = "accelerated_download_prefix"
         const val KEY_NOTIFICATIONS_ENABLED = "notifications_enabled"

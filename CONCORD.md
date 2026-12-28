@@ -28,6 +28,16 @@
 
 开启自动配置同步后，DNS 劫持选项以 App 为准；若想接收 UDP 和 TCP 的 53 端口，两项都要启用，劫持模式不能设成禁用。代理端还要支持 UDP；本分支没有新增永久的物理出口封锁。
 
+## TUN 启动后退出（外置内核调用器）
+
+设置 → TUN 启动后退出，默认开启。保留原 Material、MIUIX 界面与多内核管理。首页启动或重启必须同时满足以下条件才自动关闭界面：boxctl 成功、确认进程运行、TUN 模式、通知和 Wi-Fi 网络联动都关闭。若需要常驻通知或 Wi-Fi 自动启停，保留原选项即可。系统可能缓存界面进程。
+
+在基础代理配置中选 Concord 和普通版或 Smart，再选择完整 YAML。APK 不携带内核。点击「下载或导入」选择本地程序，或明确确认从 omaler886/concord-android-cli 的 android-latest / smart-latest 下载独立程序。下载时核对同一发布渠道的 SHA256SUMS 和 ARM64 ELF 格式（不是独立签名），成功后替换对应 bin 文件，不自动启动。缺失时启动只提示路径。原 boxctl 负责加载配置和设置路由，非额外启动器，不要叠加其他代理的接管。退出界面不是关闭代理，重新打开应用可停止。卸载或需要直连前，先确认停用。
+
+打包：按下文编译同源 ARM64 boxctl。在本仓库根目录执行 `python stage_launcher.py <ARM64控制器> <仓库外的新目录>`，在新目录运行 `gradle :app:testBoxDebugUnitTest :app:assembleBoxRelease`。构建不需要内核。
+
+普通版与 Smart 均开放 TUN、TProxy、Redirect、Mixed、Enhance；仅 TUN 可选启动后退出。发布前执行 `python check_concord.py --apk <最终包> --controller <同源控制器>`，并以非 root 用户在 Linux 执行 `python3 verify_modes.py <最终包> <Android sysroot> <外部普通版程序> <外部Smart程序>`。后者需要 QEMU 和 PyYAML，仅做配置预检和规则演练。未签名包不可安装。
+
 ## 构建与验证
 
 先按 [构建流程](.github/workflows/build.yml) 交叉编译本仓原生控制器并装入应用资产，再打包。仅运行上游 Gradle 命令会打包旧控制器，不能作为定制版使用。定时任务见[上游维护说明](maintenance/README.md)。

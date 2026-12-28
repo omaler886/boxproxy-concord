@@ -45,13 +45,116 @@ pub(super) fn sync_mihomo(config: &Config) -> Result<()> {
     Ok(())
 }
 
+fn concord_inbounds(root: &mut Mapping, config: &Config) -> Result<()> {
+    use crate::config::NetworkMode::*;
+    let mode = config.network_mode;
+    let redir = matches!(mode, Redirect | Mixed | Enhance);
+    let tp = matches!(mode, Tproxy | Enhance);
+    if redir && tp && config.redir_port == config.tproxy_port {
+        return Err("Enhance requires distinct redirect and TProxy ports".into());
+    }
+    // Replace only transparent inputs in the runtime copy. A global port
+    // follows allow-lan and can bind only loopback, which misses TProxy.
+    root.shift_remove("redir-port");
+    root.shift_remove("tproxy-port");
+    if redir || tp || root.contains_key("listeners") {
+        let inputs = root
+            .entry(Value::from("listeners"))
+            .or_insert_with(|| Value::Sequence(vec![]))
+            .as_sequence_mut()
+            .ok_or("listeners must be a sequence")?;
+        inputs.retain(|l| {
+            !matches!(
+                l.get("type").and_then(Value::as_str),
+                Some("redir" | "tproxy")
+            )
+        });
+        for (kind, enabled, port) in [
+            ("redir", redir, &config.redir_port),
+            ("tproxy", tp, &config.tproxy_port),
+        ] {
+            if !enabled {
+                continue;
+            }
+            let mut l = Mapping::new();
+            set_value(&mut l, "name", Value::from(format!("box-concord-{kind}")));
+            set_value(&mut l, "type", Value::from(kind));
+            set_value(&mut l, "port", yaml_port_value(port, "0"));
+            set_value(
+                &mut l,
+                "listen",
+                Value::from(if config.ipv6 { "::" } else { "0.0.0.0" }),
+            );
+            set_value(
+                &mut l,
+                "udp",
+                Value::from(kind == "tproxy" && config.proxy_udp),
+            );
+            inputs.push(Value::Mapping(l));
+        }
+    }
+    if !config.auto_sync_config
+        || mode.uses_tun()
+        || config.dns_hijack_mode == "disable"
+        || !(config.dns_hijack_udp || config.dns_hijack_tcp)
+    {
+        return Ok(());
+    }
+    let dns = ensure_mapping(root, "dns")?;
+    set_value(dns, "enable", Value::Bool(true));
+    if mode == Redirect {
+        let port = empty_default(&config.mihomo_dns_port, "1053");
+        set_value(dns, "listen", Value::from(format!("127.0.0.1:{port}")));
+        return Ok(());
+    }
+    if root
+        .get("mode")
+        .and_then(Value::as_str)
+        .is_some_and(|m| !m.eq_ignore_ascii_case("rule"))
+    {
+        return Err("Concord transparent DNS needs rule mode or TUN".into());
+    }
+    let proxies = root
+        .entry(Value::from("proxies"))
+        .or_insert_with(|| Value::Sequence(vec![]))
+        .as_sequence_mut()
+        .ok_or("proxies must be a sequence")?;
+    let mut name = "box-concord-dns".to_string();
+    while proxies
+        .iter()
+        .any(|p| p.get("name").and_then(Value::as_str) == Some(&name))
+    {
+        name.push_str("-1");
+    }
+    let mut outbound = Mapping::new();
+    set_value(&mut outbound, "name", Value::from(name.as_str()));
+    set_value(&mut outbound, "type", Value::from("dns"));
+    proxies.push(Value::Mapping(outbound));
+    let rules = root
+        .entry(Value::from("rules"))
+        .or_insert_with(|| Value::Sequence(vec![]))
+        .as_sequence_mut()
+        .ok_or("rules must be a sequence")?;
+    for (proto, on) in [
+        ("TCP", config.dns_hijack_tcp),
+        ("UDP", config.dns_hijack_udp),
+    ] {
+        if on {
+            rules.insert(
+                0,
+                Value::from(format!("AND,((NETWORK,{proto}),(DST-PORT,53)),{name}")),
+            );
+        }
+    }
+    Ok(())
+}
+
 fn sync_concord_value(runtime: &mut Value, config: &Config) -> Result<()> {
     let root = runtime
         .as_mapping_mut()
         .filter(|map| !map.is_empty())
         .ok_or_else(|| "Concord requires a non-empty YAML mapping".to_string())?;
-    // Do not add Mihomo transparent listeners, UID filters or a public DNS
-    // listener to Concord. Preserve user settings outside our TUN contract.
+    concord_inbounds(root, config)?;
     if config.auto_sync_config {
         let dns = ensure_mapping(root, "dns")?;
         for (key, value) in [
@@ -66,6 +169,10 @@ fn sync_concord_value(runtime: &mut Value, config: &Config) -> Result<()> {
     // Concord only assigns an IPv6 address when this switch is on.
     set_value(root, "ipv6", Value::from(config.ipv6));
     let tun = ensure_mapping(root, "tun")?;
+    if !config.network_mode.uses_tun() {
+        set_value(tun, "enable", Value::Bool(false));
+        return Ok(());
+    }
     // Even with auto-sync off the host owns all policy routing.
     set_value(tun, "enable", Value::from(true));
     set_value(tun, "device", Value::from(config.tun_device.as_str()));

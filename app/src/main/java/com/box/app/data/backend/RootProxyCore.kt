@@ -33,7 +33,9 @@ enum class RootProxyCore(
     val startupRelativePath: String
         get() = if (localImport) "run/state/$settingValue/startup-config" else "run/state/startup-config"
 
-    fun networkMode(requested: String): String = if (isConcord) "tun" else requested
+    fun networkMode(requested: String): String = if (isConcord) {
+        ProxySettingsRepository.RootProxyRunMode.fromSettingValue(requested)?.settingValue ?: "tun"
+    } else requested
 
     fun binary(binDir: File): File = File(binDir, settingValue)
     fun directory(home: File): File = File(home, directoryName)

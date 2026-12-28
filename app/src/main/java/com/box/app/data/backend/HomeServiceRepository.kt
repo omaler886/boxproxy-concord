@@ -1,14 +1,13 @@
 package com.box.app.data.backend
 
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 object HomeServiceRepository {
@@ -38,17 +37,13 @@ object HomeServiceRepository {
         )
     )
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val poller = Mutex()
     private val _state = MutableStateFlow(ServiceState())
     val state: StateFlow<ServiceState> = _state.asStateFlow()
 
-    @Volatile
-    private var started = false
-
-    fun start() {
-        if (started) return
-        started = true
-        scope.launch {
+    // The dashboard and both sheets may overlap. Only the live composition owns polling.
+    suspend fun start() = withContext(Dispatchers.IO) {
+        poller.withLock {
             while (isActive) {
                 refreshState()
                 delay(POLL_INTERVAL_MS)

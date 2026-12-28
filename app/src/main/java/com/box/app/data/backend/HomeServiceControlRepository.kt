@@ -21,7 +21,8 @@ object HomeServiceControlRepository {
 
     data class Result(
         val isSuccess: Boolean,
-        val output: String
+        val output: String,
+        val closeAfterLaunch: Boolean = false
     )
 
     private val okHttpClient: OkHttpClient by lazy {
@@ -41,10 +42,11 @@ object HomeServiceControlRepository {
             context = AppApplication.appContext,
             waitForRunning = false
         )
-        BoxRuntimeRepository.startNetworkMonitorIfRequired()
-        Result(
-            isSuccess = running,
-            output = if (running) "" else summarizeActionFailure(
+        val ok = result.isSuccess && running
+        return@withContext Result(
+            isSuccess = ok,
+            closeAfterLaunch = ok && canRunWithoutMonitor(),
+            output = if (ok) "" else summarizeActionFailure(
                 text(R.string.home_action_start),
                 result.output
             )
@@ -57,7 +59,7 @@ object HomeServiceControlRepository {
             targetRunning = false,
             maxAttempts = STOP_STATUS_WAIT_ATTEMPTS
         )
-        val postStopScript = if (stopped) ShellScriptsRepository.runPostStopScript() else null
+        val postStopScript = if (stopped && result.isSuccess) ShellScriptsRepository.runPostStopScript() else null
         val postStopError = lifecycleScriptFailure(postStopScript)
         BoxServiceTileSync.requestUpdate()
         BoxNotificationController.syncToCurrentState(
@@ -66,9 +68,9 @@ object HomeServiceControlRepository {
         )
         BoxRuntimeRepository.stopNetworkMonitor()
         Result(
-            isSuccess = stopped && postStopError == null,
+            isSuccess = result.isSuccess && stopped && postStopError == null,
             output = when {
-                !stopped -> summarizeActionFailure(text(R.string.home_action_stop), result.output)
+                !stopped || !result.isSuccess -> summarizeActionFailure(text(R.string.home_action_stop), result.output)
                 postStopError != null -> postStopError
                 else -> ""
             }
@@ -81,10 +83,10 @@ object HomeServiceControlRepository {
             targetRunning = false,
             maxAttempts = STOP_STATUS_WAIT_ATTEMPTS
         )
-        val postStopScript = if (stopped) ShellScriptsRepository.runPostStopScript() else null
+        val postStopScript = if (stopped && stopResult.isSuccess) ShellScriptsRepository.runPostStopScript() else null
         val postStopError = lifecycleScriptFailure(postStopScript)
 
-        if (!stopped || postStopError != null) {
+        if (!stopResult.isSuccess || !stopped || postStopError != null) {
             BoxServiceTileSync.requestUpdate()
             BoxNotificationController.syncToCurrentState(
                 context = AppApplication.appContext,
@@ -94,7 +96,7 @@ object HomeServiceControlRepository {
             return@withContext Result(
                 isSuccess = false,
                 output = when {
-                    !stopped -> summarizeActionFailure(text(R.string.home_action_restart), stopResult.output)
+                    !stopResult.isSuccess || !stopped -> summarizeActionFailure(text(R.string.home_action_restart), stopResult.output)
                     else -> postStopError.orEmpty()
                 }
             )
@@ -107,14 +109,23 @@ object HomeServiceControlRepository {
             context = AppApplication.appContext,
             waitForRunning = false
         )
-        BoxRuntimeRepository.startNetworkMonitorIfRequired()
-        Result(
-            isSuccess = running,
-            output = if (running) "" else summarizeActionFailure(
+        val ok = startResult.isSuccess && running
+        return@withContext Result(
+            isSuccess = ok,
+            closeAfterLaunch = ok && canRunWithoutMonitor(),
+            output = if (ok) "" else summarizeActionFailure(
                 text(R.string.home_action_restart),
                 startResult.output
             )
         )
+    }
+
+    // boxctl up/down already reconcile their native monitor before returning.
+    private fun canRunWithoutMonitor(): Boolean {
+        val profile = BoxRuntimeRepository.loadProfile()
+        val core = RootProxyCore.fromSettings(profile.coreName) ?: return false
+        return LauncherPolicy.noMonitor(core.networkMode(profile.mode),
+            BoxDatabaseStore.loadWifiMatchRecord().networkControlEnabled)
     }
 
     suspend fun reloadService(): Result = withContext(Dispatchers.IO) {
