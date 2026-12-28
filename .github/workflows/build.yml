@@ -32,21 +32,39 @@ jobs:
           echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target-concord" >> "$GITHUB_ENV"
           echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
           echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
-          sdkmanager --install "platforms;android-37.0" "build-tools;36.0.0" "ndk;$NDK_VERSION"
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdk" ]]; then sdk=$(command -v sdkmanager); fi
+          catalog="$RUNNER_TEMP/sdk-packages.txt"
+          "$sdk" --list --channel=0 | awk -F'|' '{gsub(/^[[:space:]]+|[[:space:]]+$/, "", $1); print $1}' > "$catalog"
+          choose_package() {
+            local candidate
+            for candidate in "$@"; do
+              if grep -Fxq "$candidate" "$catalog"; then printf "%s\n" "$candidate"; return 0; fi
+            done
+            printf "::error::Required stable Android SDK package unavailable: %s\n" "$*" >&2
+            return 1
+          }
+          platform=$(choose_package "platforms;android-37" "platforms;android-37.0")
+          build_tools=$(choose_package "build-tools;36.0.0" "build-tools;37.0.0")
+          ndk=$(choose_package "ndk;$NDK_VERSION")
+          echo "SDK components: $platform $build_tools $ndk"
+          "$sdk" --install "$platform" "$build_tools" "$ndk"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
           rustup toolchain install 1.97.0 --profile minimal --target "$TARGET"
       - name: Cross-compile the in-tree ARM64 controller
         run: |
           set -euo pipefail
           bin="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/${TARGET}29-clang"
-          export CC_aarch64_linux_android="$bin/${TARGET}29-clang"
-          export CXX_aarch64_linux_android="$bin/${TARGET}29-clang++"
-          export AR_aarch64_linux_android="$bin/llvm-ar"
+          # Keep host checks on the native toolchain.
           python3 check_concord.py
           python3 -m unittest discover -s maintenance -p "test_*.py"
           cargo +1.97.0 test --locked --manifest-path native-upstream/boxctl/Cargo.toml
           cargo +1.97.0 build --locked --manifest-path native-upstream/boxctl/Cargo.toml
           python3 smoke_concord.py "$CARGO_TARGET_DIR/debug/boxctl"
+          test -x "$bin/aarch64-linux-android29-clang"
+          export CC_aarch64_linux_android="$bin/aarch64-linux-android29-clang"
+          export AR_aarch64_linux_android="$bin/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
           cargo +1.97.0 build --locked --release --manifest-path native-upstream/boxctl/Cargo.toml --target "$TARGET"
           install -Dm755 "$CARGO_TARGET_DIR/$TARGET/release/boxctl" app/src/main/assets/boxctl/arm64-v8a/boxctl
       - name: Assemble isolated debug variant
