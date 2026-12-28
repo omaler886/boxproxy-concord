@@ -47,7 +47,7 @@ import com.box.app.data.backend.ModuleFilesRepository
 import com.box.app.data.backend.ProxySettingsRepository
 import com.box.app.data.backend.ProxySettingsRepository.BasicProxyConfig
 import com.box.app.data.backend.ProxySettingsRepository.RootIpv6Mode
-import com.box.app.data.backend.ProxySettingsRepository.RootProxyCore
+import com.box.app.data.backend.RootProxyCore
 import com.box.app.data.backend.ProxySettingsRepository.RootProxyRunMode
 import com.box.app.ui.theme.LocalEnableBlur
 import com.box.app.ui.util.miuixTopBarProgressiveBlur
@@ -114,7 +114,11 @@ fun ProxyConfigMiuixScreen(
     var deleteConfirmEntry by remember { mutableStateOf<ProxySettingsRepository.ProxyConfigFile?>(null) }
     var isUpdating by remember { mutableStateOf(false) }
     var exportEntry by remember { mutableStateOf<ProxySettingsRepository.ProxyConfigFile?>(null) }
-    val availableCores = remember { RootProxyCore.available() }
+    var switchingCore by remember { mutableStateOf(false) }
+    val availableCores = RootProxyCore.menuEntries
+    val binaryImport = rememberCoreImport(selectedCore)
+    val availableModes = if (selectedCore.isConcord) listOf(RootProxyRunMode.Tun) else RootProxyRunMode.entries
+    var pendingConfigCore by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     val enableBlur = LocalEnableBlur.current
     val blurBackdrop = rememberMiuixBlurBackdrop(
         enabled = enableBlur,
@@ -177,10 +181,26 @@ fun ProxyConfigMiuixScreen(
         }
     }
 
+    fun selectCore(next: RootProxyCore) {
+        if (next == selectedCore || switchingCore || isDownloading || isUpdating) return
+        switchingCore = true
+        scope.launch {
+            try {
+                val result = ProxySettingsRepository.updateCurrentCore(next)
+                if (result.data == null) showOperationFailed(result.error)
+                ProxySettingsRepository.loadBasicProxyConfig().data?.let(::applyLoaded)
+            } finally {
+                switchingCore = false
+            }
+        }
+    }
+
     val importConfigLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        val slot = RootProxyCore.fromSettings(pendingConfigCore)
+        pendingConfigCore = null
+        if (uri == null || slot == null) return@rememberLauncherForActivityResult
         scope.launch {
             val fileName = proxyConfigFileNameFromUri(context, uri)
             val bytesResult = withContext(Dispatchers.IO) {
@@ -193,7 +213,7 @@ fun ProxyConfigMiuixScreen(
             val result = bytesResult.fold(
                 onSuccess = { content ->
                     ProxySettingsRepository.importConfigFile(
-                        core = selectedCore,
+                        core = slot,
                         fileName = fileName,
                         content = content
                     )
@@ -305,7 +325,7 @@ fun ProxyConfigMiuixScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         when {
-                            loadResult == null -> {
+                            loadResult == null || switchingCore -> {
                                 ProxyConfigMiuixStatusCard(
                                     text = stringResource(R.string.proxy_backend_loading)
                                 )
@@ -318,30 +338,33 @@ fun ProxyConfigMiuixScreen(
                                     OverlayDropdownPreference(
                                         title = stringResource(R.string.proxy_core_title),
                                         items = availableCores.map { it.label() },
-                                        selectedIndex = availableCores.indexOf(selectedCore).coerceAtLeast(0),
+                                        selectedIndex = availableCores.indexOf(selectedCore.menuEntry),
                                         onSelectedIndexChange = {
-                                            val nextCore = availableCores[it]
-                                            val previousCore = selectedCore
-                                            if (nextCore != previousCore) {
-                                                selectedCore = nextCore
-                                                scope.launch {
-                                                    val result = ProxySettingsRepository.updateCurrentCore(nextCore)
-                                                    if (!result.error.isNullOrBlank()) {
-                                                        selectedCore = previousCore
-                                                        showSaveFailed()
-                                                        return@launch
-                                                    }
-                                                    ProxySettingsRepository.loadBasicProxyConfig().data?.let(::applyLoaded)
-                                                }
-                                            }
+                                            val next = availableCores[it]
+                                            if (next != selectedCore.menuEntry) selectCore(next)
                                         }
                                     )
+                                    if (selectedCore.isConcord) {
+                                        OverlayDropdownPreference(
+                                            title = stringResource(R.string.proxy_core_concord_edition),
+                                            items = listOf(stringResource(R.string.proxy_core_standard), stringResource(R.string.proxy_core_smart)),
+                                            selectedIndex = RootProxyCore.concordEditions.indexOf(selectedCore),
+                                            onSelectedIndexChange = { selectCore(RootProxyCore.concordEditions[it]) }
+                                        )
+                                    }
+                                    if (selectedCore.localImport) {
+                                        ArrowPreference(
+                                            title = binaryImport.title,
+                                            summary = binaryImport.details,
+                                            onClick = binaryImport.request
+                                        )
+                                    }
                                     OverlayDropdownPreference(
                                         title = stringResource(R.string.proxy_mode_title),
-                                        items = RootProxyRunMode.entries.map { it.label() },
-                                        selectedIndex = RootProxyRunMode.entries.indexOf(selectedMode),
+                                        items = availableModes.map { if (selectedCore.isConcord) stringResource(R.string.proxy_core_tun) else it.label() },
+                                        selectedIndex = availableModes.indexOf(selectedMode),
                                         onSelectedIndexChange = {
-                                            val nextMode = RootProxyRunMode.entries[it]
+                                            val nextMode = availableModes[it]
                                             val previousMode = selectedMode
                                             if (nextMode != previousMode) {
                                                 selectedMode = nextMode
@@ -433,6 +456,7 @@ fun ProxyConfigMiuixScreen(
                                                 },
                                                 onImport = {
                                                     showAddConfigMenu = false
+                                                    pendingConfigCore = selectedCore.settingValue
                                                     importConfigLauncher.launch(selectedCore.configMimeTypes())
                                                 },
                                                 onDownload = {
@@ -562,10 +586,11 @@ fun ProxyConfigMiuixScreen(
                 selectedCore = selectedCore,
                 onDismissRequest = { downloadDialogVisible = false },
                 onConfirm = { url, fileName, userAgent ->
+                    val downloadCore = selectedCore
                     isDownloading = true
                     scope.launch {
                         val result = ProxySettingsRepository.downloadConfigFile(
-                            core = selectedCore,
+                            core = downloadCore,
                             url = url,
                             fileName = fileName,
                             userAgent = userAgent
@@ -573,7 +598,7 @@ fun ProxyConfigMiuixScreen(
                         if (result.data != null) {
                             ModuleFilesRepository.DownloadUrlCache.save(
                                 context = context,
-                                relativePath = "${selectedCore.directoryName}/${fileName.trim()}",
+                                relativePath = "${downloadCore.directoryName}/${fileName.trim()}",
                                 url = url
                             )
                             ProxySettingsRepository.loadBasicProxyConfig().data?.let(::applyLoaded)
@@ -599,6 +624,11 @@ fun ProxyConfigMiuixScreen(
                     onDismissRequest = { renameEntry = null },
                     onConfirm = { newName ->
                         renameEntry = null
+                        val editedCore = selectedCore
+                        if (!editedCore.acceptsConfig(newName.trim())) {
+                            showOperationFailed(context.getString(R.string.common_unsupported_config_file_type))
+                            return@ProxyConfigMiuixNameDialog
+                        }
                         val oldRelativePath = relativeConfigPath(entry)
                         val newRelativePath = "${selectedCore.directoryName}/${newName.trim()}"
                         scope.launch {
@@ -606,7 +636,7 @@ fun ProxyConfigMiuixScreen(
                             if (result.data != null) {
                                 ModuleFilesRepository.DownloadUrlCache.move(context, oldRelativePath, newRelativePath)
                                 if (selectedConfigName == entry.name) {
-                                    val updateResult = ProxySettingsRepository.updateActiveConfigFile(selectedCore, newName)
+                                    val updateResult = ProxySettingsRepository.updateActiveConfigFile(editedCore, newName)
                                     if (!updateResult.error.isNullOrBlank()) {
                                         Toast.makeText(
                                             context,
@@ -650,13 +680,14 @@ fun ProxyConfigMiuixScreen(
                                 text = stringResource(R.string.module_files_delete),
                                 onClick = {
                                     deleteConfirmEntry = null
+                                    val editedCore = selectedCore
                                     val relativePath = relativeConfigPath(entry)
                                     scope.launch {
                                         val result = ModuleFilesRepository.deleteItem(relativePath)
                                         if (result.data != null) {
                                             ModuleFilesRepository.DownloadUrlCache.remove(context, relativePath)
                                             if (selectedConfigName == entry.name) {
-                                                val updateResult = ProxySettingsRepository.updateActiveConfigFile(selectedCore, "")
+                                                val updateResult = ProxySettingsRepository.updateActiveConfigFile(editedCore, "")
                                                 if (!updateResult.error.isNullOrBlank()) {
                                                     Toast.makeText(
                                                         context,
@@ -973,15 +1004,6 @@ private fun ProxyConfigMiuixNameDialog(
             }
         }
     )
-}
-
-@Composable
-private fun RootProxyCore.label(): String = when (this) {
-    RootProxyCore.Mihomo -> stringResource(R.string.proxy_core_mihomo)
-    RootProxyCore.SingBox -> stringResource(R.string.proxy_core_sing_box)
-    RootProxyCore.Xray -> stringResource(R.string.proxy_core_xray)
-    RootProxyCore.V2fly -> stringResource(R.string.proxy_core_v2fly)
-    RootProxyCore.Hysteria -> stringResource(R.string.proxy_core_hysteria)
 }
 
 @Composable

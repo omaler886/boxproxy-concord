@@ -1,6 +1,6 @@
 <resources>
     <!-- App -->
-    <string name="app_name">Box</string>
+    <string name="app_name">Box Concord</string>
 
     <!-- Common -->
     <string name="back">Back</string>
@@ -136,7 +136,7 @@
     <string name="runtime_root_shell_unavailable">Failed to acquire root shell session</string>
     <string name="notification_status_pid">PID %1$s</string>
     <string name="notification_permission_denied">Notification permission denied</string>
-    <string name="tile_service_label">Box</string>
+    <string name="tile_service_label">Box Concord</string>
     <string name="tile_service_working">Working</string>
 
     <!-- About -->
@@ -785,6 +785,20 @@
     <string name="proxy_cgroup_blkio_title">Block I/O</string>
     <string name="proxy_weight_title">Weight</string>
     <string name="proxy_core_mihomo">Mihomo</string>
+    <string name="proxy_core_use_import">Import the executable from the matching core in Proxy settings.</string>
+    <string name="proxy_core_meow">Meow</string>
+    <string name="proxy_core_concord">Concord</string>
+    <string name="proxy_core_concord_smart">Concord Smart</string>
+    <string name="proxy_core_concord_edition">Concord edition</string>
+    <string name="proxy_core_standard">Standard</string>
+    <string name="proxy_core_smart">Smart</string>
+    <string name="proxy_core_import">Import %1$s binary</string>
+    <string name="proxy_core_import_details">%1$s · bin/%2$s · Config folder: %2$s/</string>
+    <string name="proxy_core_import_confirm">This replaces bin/%1$s. It will run as root. Choose only a trusted ARM64 ELF executable for this edition, not an archive. The app cannot verify the source or edition.</string>
+    <string name="proxy_core_invalid_binary">Select a valid ARM64 ELF executable up to 256 MiB.</string>
+    <string name="proxy_core_import_success">Imported bin/%1$s</string>
+    <string name="proxy_core_stop_first">Stop the service before switching or importing a core.</string>
+    <string name="proxy_core_tun">Root TUN (routes managed by boxctl)</string>
     <string name="proxy_core_mihomo_smart">Mihomo Smart</string>
     <string name="proxy_core_clash_mihomo">Clash-Mihomo</string>
     <string name="proxy_core_clash_premium">Clash-Premium</string>

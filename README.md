@@ -1,3 +1,9 @@
+# BoxProxy Concord · 非官方定制版
+
+[中文说明与验证步骤](CONCORD.md) · 普通版和 Smart 版独立管理。上游正式 APK 不是本分支的构建产物。请先阅读适配范围和设备验收限制。
+
+---
+
 # BoxProxy Android App
 
 BoxProxy Android App is the companion application for the [Box module](https://github.com/boxproxy/box). It provides a native Android interface for configuring and operating the module on a rooted device.

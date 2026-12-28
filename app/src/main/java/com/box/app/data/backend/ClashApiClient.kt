@@ -65,16 +65,18 @@ object ClashApiClient {
     }
 
     suspend fun loadConfig(forceRefresh: Boolean = false): ApiResult<ApiConfig> = withContext(Dispatchers.IO) {
+        val profile = BoxRuntimeRepository.loadProfile()
+        val name = BoxRuntimeRepository.normalizeCoreName(profile.coreName)
         val now = System.currentTimeMillis()
         if (!forceRefresh) {
             synchronized(configCacheLock) {
                 cachedConfigResult?.takeIf {
-                    it.data != null && now - cachedConfigLoadedAt <= CONFIG_CACHE_TTL_MS
+                    it.data?.core == name && now - cachedConfigLoadedAt <= CONFIG_CACHE_TTL_MS
                 }?.let { return@withContext it }
             }
         }
 
-        val result = loadConfigUncached()
+        val result = loadConfigUncached(profile)
         if (result.data != null) {
             synchronized(configCacheLock) {
                 cachedConfigResult = result
@@ -91,12 +93,12 @@ object ClashApiClient {
         }
     }
 
-    private suspend fun loadConfigUncached(): ApiResult<ApiConfig> {
-        val profile = BoxRuntimeRepository.loadProfile()
+    private suspend fun loadConfigUncached(profile: BoxRuntimeRepository.Profile): ApiResult<ApiConfig> {
         val binName = BoxRuntimeRepository.normalizeCoreName(profile.coreName)
-        val configPath = BoxRuntimeRepository.paths().startupConfigFile.absolutePath
+        if (binName.isEmpty()) return ApiResult(error = "unsupported")
+        val configPath = BoxRuntimeRepository.paths().startupConfigFile(binName).absolutePath
         val loaded = when (binName) {
-            "mihomo" -> loadMihomoConfig(binName, configPath)
+            "mihomo", "meow", "concord", "concord-smart" -> loadMihomoConfig(binName, configPath)
             "sing-box" -> loadSingBoxConfig(binName, configPath)
             else -> null
         }

@@ -1,6 +1,7 @@
 package com.box.app
 
 import com.box.app.data.backend.BoxRuntimeRepository
+import com.box.app.data.backend.RootProxyCore
 
 object BuildVariantConfig {
     const val isBfr: Boolean = false
@@ -20,11 +21,8 @@ object BuildVariantConfig {
     fun configDirectoryForCore(binName: String): String =
         BoxRuntimeRepository.coreDirectoryName(binName)
 
-    fun activeConfigKeyForCore(binName: String): String = when (binName) {
-        "mihomo" -> "name_mihomo_config"
-        "sing-box" -> "name_sing_config"
-        else -> "name_${binName}_config"
-    }
+    fun activeConfigKeyForCore(binName: String): String =
+        RootProxyCore.requireKnown(binName).activeConfigKey
 
     fun subscriptionUrlKey(): String = "subscription_url_mihomo"
 

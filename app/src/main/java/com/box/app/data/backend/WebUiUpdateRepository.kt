@@ -41,18 +41,27 @@ object WebUiUpdateRepository {
             .build()
     }
 
+    private fun currentCore() = RootProxyCore.fromSettings(BoxRuntimeRepository.loadProfile().coreName)
+
+    private fun targetKey(core: RootProxyCore?) =
+        if (core?.localImport == true) "${KEY_TARGET_PATH}_${core.settingValue}" else KEY_TARGET_PATH
+
     fun loadCachedRequest(): UpdateRequest {
         val prefs = prefs()
+        val core = currentCore()
+        val dir = core?.let { it.directory(BoxRuntimeRepository.paths().homeDir) }
         return UpdateRequest(
-            targetPath = prefs.getString(KEY_TARGET_PATH, null)
-                ?: File(BoxRuntimeRepository.paths().mihomoDir, "dashboard").absolutePath,
+            targetPath = if (dir == null) "" else prefs.getString(targetKey(core), null)
+                ?: File(dir, "dashboard").absolutePath,
             downloadUrl = prefs.getString(KEY_DOWNLOAD_URL, null) ?: DEFAULT_DOWNLOAD_URL
         )
     }
 
     fun saveCachedRequest(request: UpdateRequest) {
+        val core = currentCore() ?: return
+        if (resolveTargetDirectory(request.targetPath) == null) return
         prefs().edit()
-            .putString(KEY_TARGET_PATH, request.targetPath.trim())
+            .putString(targetKey(core), request.targetPath.trim())
             .putString(KEY_DOWNLOAD_URL, request.downloadUrl.trim())
             .apply()
     }
@@ -181,7 +190,16 @@ object WebUiUpdateRepository {
         } else {
             File(BoxRuntimeRepository.paths().homeDir, trimmed)
         }
-        val canonical = runCatching { file.canonicalFile }.getOrElse { file.absoluteFile }
+        val canonical = runCatching { file.canonicalFile }.getOrNull() ?: return null
+        val core = currentCore() ?: return null
+        val home = BoxRuntimeRepository.paths().homeDir.canonicalFile
+        if (canonical == home || canonical == File(home, "bin") || canonical.path.startsWith("$home/bin/")) return null
+        val owner = RootProxyCore.entries.firstOrNull {
+            val dir = it.directory(home)
+            canonical == dir || canonical.path.startsWith("$dir/")
+        }
+        if (owner != null && canonical == owner.directory(home)) return null
+        if ((core.localImport || owner?.localImport == true) && owner != core) return null
         return canonical.takeUnless { isDangerousTarget(it) }
     }
 

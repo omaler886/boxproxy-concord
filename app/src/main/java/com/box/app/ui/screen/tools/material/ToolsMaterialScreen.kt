@@ -324,6 +324,7 @@ fun ToolsMaterialScreen(
                             title = stringResource(R.string.tools_update_webui_title),
                             summary = stringResource(R.string.tools_update_webui_subtitle),
                             onClick = {
+                                webUiTargetPath = WebUiUpdateRepository.loadCachedRequest().targetPath
                                 showWebUiDialog = true
                             },
                             trailing = {
@@ -391,15 +392,12 @@ fun ToolsMaterialScreen(
             singBoxStableEnabled = singBoxStableEnabled,
             onDismissRequest = { showCoreDialog = false },
             onConfirm = { index, pendingMihomoStable, pendingSingBoxStable ->
+                val coreName = coreIds.getOrNull(index) ?: return@MaterialCoreUpdateDialog
                 selectedCoreIndex = index
-                CoreUpdatePreferences.setSelectedCoreId(
-                    context = context,
-                    coreId = coreIds.getOrElse(index) { "mihomo" }
-                )
+                CoreUpdatePreferences.setSelectedCoreId(context, coreName)
                 showCoreDialog = false
                 if (coreUpdating) return@MaterialCoreUpdateDialog
                 coreUpdating = true
-                val coreName = coreIds.getOrNull(index) ?: "mihomo"
                 scope.launch {
                     Toast.makeText(context, coreUpdateWorkingText, Toast.LENGTH_SHORT).show()
                     val mihomoStableWriteResult = ProxySettingsRepository.updateMihomoStableEnabled(pendingMihomoStable)

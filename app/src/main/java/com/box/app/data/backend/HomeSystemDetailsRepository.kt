@@ -21,7 +21,9 @@ object HomeSystemDetailsRepository {
     suspend fun loadSystemDetails(): Result<SystemDetails> = withContext(Dispatchers.IO) {
         val paths = BoxRuntimeRepository.paths()
         val profile = BoxRuntimeRepository.loadProfile()
-        val corePath = paths.coreFile(profile.coreName).absolutePath
+        val core = RootProxyCore.fromSettings(profile.coreName)
+            ?: return@withContext Result(error = appText(R.string.common_unsupported_core))
+        val corePath = paths.coreFile(core.settingValue).absolutePath
         val cpuAssignmentText = profile.allowCpu
             .trim()
             .takeIf { profile.tasksetCpu && it.isNotEmpty() }

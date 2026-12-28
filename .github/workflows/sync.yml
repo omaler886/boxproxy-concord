@@ -1,0 +1,45 @@
+name: Review upstream changes
+
+on:
+  schedule:
+    - cron: '23 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: concord-upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/concord' && github.event.repository.default_branch == 'concord'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Clone trusted concord with negotiated object format
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git -c credential.helper="!gh auth git-credential" clone --single-branch --branch concord --no-tags --depth=1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "concord moved; retry this workflow on its latest commit" >&2; exit 1; }
+      - name: Compare both main branches with the pinned revisions
+        id: plan
+        run: |
+          set -euo pipefail
+          tree=$(python3 -I maintenance/sync.py)
+          if [[ -z "$tree" ]]; then
+            echo "Both upstreams match the pins."
+          else
+            git diff --shortstat HEAD "$tree"
+            echo "tree=$tree" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Propose a review branch (never merge)
+        if: steps.plan.outputs.tree != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TREE: ${{ steps.plan.outputs.tree }}
+        run: bash maintenance/propose.sh

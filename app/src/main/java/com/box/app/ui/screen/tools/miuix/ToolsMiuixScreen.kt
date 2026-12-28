@@ -360,6 +360,7 @@ fun ToolsMiuixScreen(
                                     )
                                 },
                                 onClick = {
+                                    webUiTargetPath = WebUiUpdateRepository.loadCachedRequest().targetPath
                                     showWebUiDialog = true
                                 }
                             )
@@ -413,15 +414,12 @@ fun ToolsMiuixScreen(
             scope.launch { ProxySettingsRepository.updateSingBoxStableEnabled(next) }
         },
         onConfirm = { index, pendingMihomoStable, pendingSingBoxStable ->
+            val coreName = coreIds.getOrNull(index) ?: return@CoreUpdateDialog
             selectedCoreIndex = index
-            CoreUpdatePreferences.setSelectedCoreId(
-                context = context,
-                coreId = coreIds.getOrElse(index) { "mihomo" }
-            )
+            CoreUpdatePreferences.setSelectedCoreId(context, coreName)
             showCoreDialog = false
             if (coreUpdating) return@CoreUpdateDialog
             coreUpdating = true
-            val coreName = coreIds.getOrNull(index) ?: "mihomo"
             scope.launch {
                 Toast.makeText(context, coreUpdateWorkingText, Toast.LENGTH_SHORT).show()
                 val mihomoStableWriteResult = ProxySettingsRepository.updateMihomoStableEnabled(pendingMihomoStable)

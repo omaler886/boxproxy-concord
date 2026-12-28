@@ -1093,7 +1093,7 @@ fun BoxAppRoot(
                                 onOpenStartupConfig = {
                                     navigator.push(
                                         BoxAppRoute.ModuleFileEditor(
-                                            ModuleFilesRepository.STARTUP_CONFIG_RELATIVE_PATH
+                                            ModuleFilesRepository.startupConfigRelativePath()
                                         )
                                     )
                                 },
@@ -1109,7 +1109,7 @@ fun BoxAppRoot(
                             onOpenStartupConfig = {
                                 navigator.push(
                                     BoxAppRoute.ModuleFileEditor(
-                                        ModuleFilesRepository.STARTUP_CONFIG_RELATIVE_PATH
+                                        ModuleFilesRepository.startupConfigRelativePath()
                                     )
                                 )
                             },
@@ -1644,5 +1644,4 @@ private fun applyEnableOnBackInvokedCallback(
         method.invoke(appInfo, enabled)
     }
 }
-
 

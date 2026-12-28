@@ -68,7 +68,7 @@ import com.box.app.data.backend.ModuleFilesRepository
 import com.box.app.data.backend.ProxySettingsRepository
 import com.box.app.data.backend.ProxySettingsRepository.BasicProxyConfig
 import com.box.app.data.backend.ProxySettingsRepository.RootIpv6Mode
-import com.box.app.data.backend.ProxySettingsRepository.RootProxyCore
+import com.box.app.data.backend.RootProxyCore
 import com.box.app.data.backend.ProxySettingsRepository.RootProxyRunMode
 import com.box.app.ui.component.material.MaterialExpressiveActionDropdownMenuItem
 import com.box.app.ui.component.material.MaterialExpressiveDropdownMenuGroup
@@ -121,7 +121,11 @@ fun ProxyConfigMaterialScreen(
     var deleteConfirmEntry by remember { mutableStateOf<ProxySettingsRepository.ProxyConfigFile?>(null) }
     var isUpdating by remember { mutableStateOf(false) }
     var exportEntry by remember { mutableStateOf<ProxySettingsRepository.ProxyConfigFile?>(null) }
-    val availableCores = remember { RootProxyCore.available() }
+    var switchingCore by remember { mutableStateOf(false) }
+    val availableCores = RootProxyCore.menuEntries
+    val binaryImport = rememberCoreImport(selectedCore)
+    val availableModes = if (selectedCore.isConcord) listOf(RootProxyRunMode.Tun) else RootProxyRunMode.entries
+    var pendingConfigCore by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
 
     fun applyLoaded(data: BasicProxyConfig) {
         selectedCore = data.core
@@ -178,10 +182,26 @@ fun ProxyConfigMaterialScreen(
         }
     }
 
+    fun selectCore(next: RootProxyCore) {
+        if (next == selectedCore || switchingCore || isDownloading || isUpdating) return
+        switchingCore = true
+        scope.launch {
+            try {
+                val result = ProxySettingsRepository.updateCurrentCore(next)
+                if (result.data == null) showOperationFailed(result.error)
+                ProxySettingsRepository.loadBasicProxyConfig().data?.let(::applyLoaded)
+            } finally {
+                switchingCore = false
+            }
+        }
+    }
+
     val importConfigLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        val slot = RootProxyCore.fromSettings(pendingConfigCore)
+        pendingConfigCore = null
+        if (uri == null || slot == null) return@rememberLauncherForActivityResult
         scope.launch {
             val fileName = proxyConfigFileNameFromUri(context, uri)
             val bytesResult = withContext(Dispatchers.IO) {
@@ -194,7 +214,7 @@ fun ProxyConfigMaterialScreen(
             val result = bytesResult.fold(
                 onSuccess = { content ->
                     ProxySettingsRepository.importConfigFile(
-                        core = selectedCore,
+                        core = slot,
                         fileName = fileName,
                         content = content
                     )
@@ -304,7 +324,7 @@ fun ProxyConfigMaterialScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
             when {
-                loadResult == null -> {
+                loadResult == null || switchingCore -> {
                     ProxyConfigMaterialStatusCard(
                         text = stringResource(R.string.proxy_backend_loading)
                     )
@@ -317,51 +337,58 @@ fun ProxyConfigMaterialScreen(
                             add {
                                 ProxyDropdownSettingItem(
                                     title = stringResource(R.string.proxy_core_title),
-                                    selectedText = selectedCore.label(),
+                                    selectedText = selectedCore.menuEntry.label(),
                                     expanded = showCoreMenu,
                                     onExpandedChange = { showCoreMenu = it }
                                 ) {
                                     MaterialExpressiveDropdownMenuGroup {
                                         availableCores.forEachIndexed { index, core ->
                                             MaterialExpressiveSelectableDropdownMenuItem(
-                                                selected = selectedCore == core,
+                                                selected = selectedCore.menuEntry == core,
                                                 itemIndex = index,
                                                 itemCount = availableCores.size,
                                                 text = { Text(core.label()) },
                                                 onClick = {
                                                     showCoreMenu = false
-                                                    val previousCore = selectedCore
-                                                    if (core != previousCore) {
-                                                        selectedCore = core
-                                                        scope.launch {
-                                                            val result = ProxySettingsRepository.updateCurrentCore(core)
-                                                            if (!result.error.isNullOrBlank()) {
-                                                                selectedCore = previousCore
-                                                                showSaveFailed()
-                                                                return@launch
-                                                            }
-                                                            ProxySettingsRepository.loadBasicProxyConfig().data?.let(::applyLoaded)
-                                                        }
-                                                    }
+                                                    if (core != selectedCore.menuEntry) selectCore(core)
                                                 }
                                             )
                                         }
                                     }
                                 }
                             }
+                            if (selectedCore.isConcord) {
+                                add {
+                                    MaterialSegmentedSwitchItem(
+                                        title = stringResource(R.string.proxy_core_concord_edition) + ": " +
+                                            stringResource(if (selectedCore == RootProxyCore.ConcordSmart) R.string.proxy_core_smart else R.string.proxy_core_standard),
+                                        checked = selectedCore == RootProxyCore.ConcordSmart,
+                                        onCheckedChange = { selectCore(if (it) RootProxyCore.ConcordSmart else RootProxyCore.Concord) }
+                                    )
+                                }
+                            }
+                            if (selectedCore.localImport) {
+                                add {
+                                    MaterialSegmentedItem(
+                                        onClick = binaryImport.request,
+                                        headlineContent = { Text(binaryImport.title) },
+                                        supportingContent = { Text(binaryImport.details) }
+                                    )
+                                }
+                            }
                             add {
                                 ProxyDropdownSettingItem(
                                     title = stringResource(R.string.proxy_mode_title),
-                                    selectedText = selectedMode.label(),
+                                    selectedText = if (selectedCore.isConcord) stringResource(R.string.proxy_core_tun) else selectedMode.label(),
                                     expanded = showModeMenu,
                                     onExpandedChange = { showModeMenu = it }
                                 ) {
                                     MaterialExpressiveDropdownMenuGroup {
-                                        RootProxyRunMode.entries.forEachIndexed { index, mode ->
+                                        availableModes.forEachIndexed { index, mode ->
                                             MaterialExpressiveSelectableDropdownMenuItem(
                                                 selected = selectedMode == mode,
                                                 itemIndex = index,
-                                                itemCount = RootProxyRunMode.entries.size,
+                                                itemCount = availableModes.size,
                                                 text = { Text(mode.label()) },
                                                 onClick = {
                                                     showModeMenu = false
@@ -473,6 +500,7 @@ fun ProxyConfigMaterialScreen(
                                     },
                                     onImport = {
                                         showAddConfigMenu = false
+                                        pendingConfigCore = selectedCore.settingValue
                                         importConfigLauncher.launch(selectedCore.configMimeTypes())
                                     },
                                     onDownload = {
@@ -604,10 +632,11 @@ fun ProxyConfigMaterialScreen(
         selectedCore = selectedCore,
         onDismiss = { downloadDialogVisible = false },
         onConfirm = { url, fileName, userAgent ->
+            val downloadCore = selectedCore
             isDownloading = true
             scope.launch {
                 val result = ProxySettingsRepository.downloadConfigFile(
-                    core = selectedCore,
+                    core = downloadCore,
                     url = url,
                     fileName = fileName,
                     userAgent = userAgent
@@ -615,7 +644,7 @@ fun ProxyConfigMaterialScreen(
                 if (result.data != null) {
                     ModuleFilesRepository.DownloadUrlCache.save(
                         context = context,
-                        relativePath = "${selectedCore.directoryName}/${fileName.trim()}",
+                        relativePath = "${downloadCore.directoryName}/${fileName.trim()}",
                         url = url
                     )
                     ProxySettingsRepository.loadBasicProxyConfig().data?.let(::applyLoaded)
@@ -641,6 +670,11 @@ fun ProxyConfigMaterialScreen(
             onDismiss = { renameEntry = null },
             onConfirm = { newName ->
                 renameEntry = null
+                val editedCore = selectedCore
+                if (!editedCore.acceptsConfig(newName.trim())) {
+                    showOperationFailed(context.getString(R.string.common_unsupported_config_file_type))
+                    return@ProxyConfigMaterialNameDialog
+                }
                 val oldRelativePath = relativeConfigPath(entry)
                 val newRelativePath = "${selectedCore.directoryName}/${newName.trim()}"
                 scope.launch {
@@ -648,7 +682,7 @@ fun ProxyConfigMaterialScreen(
                     if (result.data != null) {
                         ModuleFilesRepository.DownloadUrlCache.move(context, oldRelativePath, newRelativePath)
                         if (selectedConfigName == entry.name) {
-                            val updateResult = ProxySettingsRepository.updateActiveConfigFile(selectedCore, newName)
+                            val updateResult = ProxySettingsRepository.updateActiveConfigFile(editedCore, newName)
                             if (!updateResult.error.isNullOrBlank()) {
                                 Toast.makeText(
                                     context,
@@ -679,13 +713,14 @@ fun ProxyConfigMaterialScreen(
                 TextButton(
                     onClick = {
                         deleteConfirmEntry = null
+                        val editedCore = selectedCore
                         val relativePath = relativeConfigPath(entry)
                         scope.launch {
                             val result = ModuleFilesRepository.deleteItem(relativePath)
                             if (result.data != null) {
                                 ModuleFilesRepository.DownloadUrlCache.remove(context, relativePath)
                                 if (selectedConfigName == entry.name) {
-                                    val updateResult = ProxySettingsRepository.updateActiveConfigFile(selectedCore, "")
+                                    val updateResult = ProxySettingsRepository.updateActiveConfigFile(editedCore, "")
                                     if (!updateResult.error.isNullOrBlank()) {
                                         Toast.makeText(
                                             context,
@@ -1022,15 +1057,6 @@ private fun ProxyConfigMaterialNameDialog(
             }
         }
     )
-}
-
-@Composable
-private fun RootProxyCore.label(): String = when (this) {
-    RootProxyCore.Mihomo -> stringResource(R.string.proxy_core_mihomo)
-    RootProxyCore.SingBox -> stringResource(R.string.proxy_core_sing_box)
-    RootProxyCore.Xray -> stringResource(R.string.proxy_core_xray)
-    RootProxyCore.V2fly -> stringResource(R.string.proxy_core_v2fly)
-    RootProxyCore.Hysteria -> stringResource(R.string.proxy_core_hysteria)
 }
 
 @Composable

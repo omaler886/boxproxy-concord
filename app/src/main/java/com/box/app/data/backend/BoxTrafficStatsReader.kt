@@ -66,10 +66,11 @@ object BoxTrafficStatsReader {
     private suspend fun loadExternalControllerConfig(): ApiConfig? {
         val profile = BoxRuntimeRepository.loadProfile()
         val binName = BoxRuntimeRepository.normalizeCoreName(profile.coreName)
-        val configPath = BoxRuntimeRepository.paths().startupConfigFile.absolutePath
+        if (binName.isEmpty()) return null
+        val configPath = BoxRuntimeRepository.paths().startupConfigFile(binName).absolutePath
 
         return when (binName) {
-            "mihomo" -> {
+            "mihomo", "meow", "concord", "concord-smart" -> {
                 val externalControllerLine = RootShellExecutor.execute(
                     "grep -m1 -E '^[[:space:]]*external-controller:' '$configPath' 2>/dev/null || true"
                 ).stdout.lineSequence().firstOrNull().orEmpty().substringBefore('#').trim()

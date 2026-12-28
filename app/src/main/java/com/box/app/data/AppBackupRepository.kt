@@ -47,26 +47,12 @@ object AppBackupRepository {
         "webui_update_cache"
     ).distinct()
 
-    private val runtimeBackupDirectories = setOf(
-        "mihomo",
-        "sing-box",
-        "xray",
-        "v2fly",
-        "hysteria"
-    )
+    private val runtimeBackupDirectories = BoxRuntimeRepository.supportedCoreNames.toSet()
     private val runtimeBackupFiles = setOf(
         "run/state/cn_ip.txt",
         "run/state/cn_ipv6.txt"
     )
-    private val runtimeBackupRoots = listOf(
-        "run/state/cn_ip.txt",
-        "run/state/cn_ipv6.txt",
-        "mihomo",
-        "sing-box",
-        "xray",
-        "v2fly",
-        "hysteria"
-    )
+    private val runtimeBackupRoots = runtimeBackupFiles.toList() + runtimeBackupDirectories
 
     suspend fun exportTo(context: Context, outputStream: OutputStream): Result<Unit> {
         val appContext = context.applicationContext
@@ -292,7 +278,7 @@ object AppBackupRepository {
     private suspend fun importRuntimeFiles(files: List<RuntimeBackupBytes>) {
         val paths = BoxRuntimeRepository.paths()
         val home = paths.homeDir.canonicalFile
-        clearManagedRuntimeFilesWithRoot(home)
+        clearManagedRuntimeFilesWithRoot(home, files.map { it.relativePath.substringBefore('/') }.toSet())
         BoxRuntimeRepository.ensureDirs(paths)
 
         files.forEach { entry ->
@@ -351,8 +337,12 @@ object AppBackupRepository {
         return stagingRoot
     }
 
-    private suspend fun clearManagedRuntimeFilesWithRoot(home: File) {
+    private suspend fun clearManagedRuntimeFilesWithRoot(home: File, restoredRoots: Set<String>) {
         val commands = runtimeBackupRoots.mapNotNull { relative ->
+            // Older archives contain no local-core directories; leave those installations alone.
+            if (relative !in restoredRoots && com.box.app.data.backend.RootProxyCore.fromSettings(relative)?.localImport == true) {
+                return@mapNotNull null
+            }
             val target = resolveManagedRuntimePath(home, relative) ?: return@mapNotNull null
             "rm -rf ${shQuote(target.absolutePath)}"
         }

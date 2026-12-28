@@ -307,8 +307,9 @@ object ShellScriptsRepository {
         profile: BoxRuntimeRepository.Profile
     ): List<EnvironmentVariable> {
         val paths = BoxRuntimeRepository.paths()
+        val core = RootProxyCore.fromSettings(profile.coreName) ?: return emptyList()
         val configName = profile.configName.trim()
-        val configPath = configName.takeIf { it.isNotEmpty() }
+        val configPath = configName.takeIf(core::acceptsConfig)
             ?.let { paths.configFile(profile.coreName, it).absolutePath }
             .orEmpty()
         return listOf(
@@ -318,7 +319,7 @@ object ShellScriptsRepository {
             EnvironmentVariable("BOX_CORE_PATH", paths.coreFile(profile.coreName).absolutePath),
             EnvironmentVariable("BOX_CONFIG", profile.configName),
             EnvironmentVariable("BOX_CONFIG_PATH", configPath),
-            EnvironmentVariable("BOX_STARTUP_CONFIG_PATH", paths.startupConfigFile.absolutePath),
+            EnvironmentVariable("BOX_STARTUP_CONFIG_PATH", paths.startupConfigFile(core.settingValue).absolutePath),
             EnvironmentVariable("BOX_MODE", profile.mode),
             EnvironmentVariable("BOX_PROXY_MODE", profile.proxyMode),
             EnvironmentVariable("BOX_SCRIPTS_DIR", scriptsDir.absolutePath),

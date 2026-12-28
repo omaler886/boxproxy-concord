@@ -424,6 +424,8 @@ object HomeSubscriptionRepository {
     }
 
     private suspend fun loadLocalUrls(): List<String> {
+        val core = RootProxyCore.fromSettings(BoxRuntimeRepository.loadProfile().coreName)
+        if (core == null || core.localImport) return emptyList()
         val settings = SubscriptionRepository.loadSubscriptionSettings().data
         return settings?.mihomoUrls.orEmpty()
             .map { it.trim() }

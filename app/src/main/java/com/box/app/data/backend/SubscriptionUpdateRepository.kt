@@ -32,6 +32,11 @@ object SubscriptionUpdateRepository {
                 return@withContext Result(false, text(R.string.subscription_update_disabled))
             }
 
+            val core = RootProxyCore.fromSettings(BoxRuntimeRepository.loadProfile().coreName)
+            if (core == null || core.localImport) {
+                return@withContext Result(false, text(R.string.common_unsupported_core))
+            }
+
             val results = buildList {
                 if (settings.renew) {
                     add(updateMihomoStartupConfig(settings))
@@ -156,7 +161,7 @@ object SubscriptionUpdateRepository {
         }
 
         val configName = profile.configName.trim()
-        if (configName.isBlank()) {
+        if (!RootProxyCore.Mihomo.acceptsConfig(configName)) {
             return UpdateTaskResult(false, text(R.string.subscription_update_mihomo_providers_config_not_selected))
         }
 
@@ -204,7 +209,7 @@ object SubscriptionUpdateRepository {
     private fun activeConfigNameFor(coreName: String): String? {
         val profile = BoxRuntimeRepository.loadProfile()
         if (BoxRuntimeRepository.normalizeCoreName(profile.coreName) != coreName) return null
-        return profile.configName.trim().takeIf { it.isNotEmpty() }
+        return profile.configName.trim().takeIf(RootProxyCore.requireKnown(coreName)::acceptsConfig)
     }
 
     private fun downloadText(url: String, userAgent: String): String {

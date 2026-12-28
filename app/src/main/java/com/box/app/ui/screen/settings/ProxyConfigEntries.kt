@@ -1,7 +1,20 @@
 package com.box.app.ui.screen.settings
 import android.content.Context
 import android.net.Uri
-import com.box.app.data.backend.ProxySettingsRepository.RootProxyCore
+import com.box.app.data.backend.RootProxyCore
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import com.box.app.R
+import com.box.app.data.backend.BoxRuntimeRepository
+import com.box.app.data.backend.CoreUpdateRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import android.widget.Toast
 
 import java.io.File
 import java.util.Locale
@@ -24,25 +37,72 @@ internal fun loadProxyConfigEntries(directory: File): List<ProxyConfigEntry> {
         .orEmpty()
 }
 
-internal fun RootProxyCore.configMimeTypes(): Array<String> {
-    return when (this) {
-        RootProxyCore.Mihomo,
-        RootProxyCore.Hysteria -> arrayOf("*/*")
-        RootProxyCore.SingBox,
-        RootProxyCore.Xray,
-        RootProxyCore.V2fly -> arrayOf(
-            "application/json",
-            "text/json"
-        )
-    }
+internal fun RootProxyCore.configMimeTypes(): Array<String> =
+    if (".json" in allowedSuffixes) arrayOf("application/json", "text/json") else arrayOf("*/*")
+
+internal fun RootProxyCore.defaultConfigFileNameHint(): String =
+    if (".json" in allowedSuffixes) "config.json" else "config.yaml"
+
+internal val RootProxyCore.labelResource: Int get() = when (this) {
+    RootProxyCore.Mihomo -> R.string.proxy_core_mihomo
+    RootProxyCore.SingBox -> R.string.proxy_core_sing_box
+    RootProxyCore.Xray -> R.string.proxy_core_xray
+    RootProxyCore.V2fly -> R.string.proxy_core_v2fly
+    RootProxyCore.Hysteria -> R.string.proxy_core_hysteria
+    RootProxyCore.Meow -> R.string.proxy_core_meow
+    RootProxyCore.Concord -> R.string.proxy_core_concord
+    RootProxyCore.ConcordSmart -> R.string.proxy_core_concord_smart
 }
 
-internal fun RootProxyCore.defaultConfigFileNameHint(): String = when (this) {
-    RootProxyCore.Mihomo,
-    RootProxyCore.Hysteria -> "config.yaml"
-    RootProxyCore.SingBox,
-    RootProxyCore.Xray,
-    RootProxyCore.V2fly -> "config.json"
+@Composable
+internal fun RootProxyCore.label(): String = stringResource(labelResource)
+
+internal data class CoreImportAction(val title: String, val details: String, val request: () -> Unit)
+
+@Composable
+internal fun rememberCoreImport(core: RootProxyCore): CoreImportAction {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var pending by rememberSaveable { mutableStateOf<String?>(null) }
+    var revision by remember { mutableIntStateOf(0) }
+    var busy by remember { mutableStateOf(false) }
+    val installed by produceState(false, core, revision) {
+        value = withContext(Dispatchers.IO) {
+            val binary = BoxRuntimeRepository.paths().coreFile(core.settingValue)
+            core.localImport && binary.isFile && binary.length() > 0
+        }
+    }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val slot = RootProxyCore.fromSettings(pending)
+        pending = null
+        if (uri != null && slot != null && slot.localImport && !busy) {
+            busy = true
+            scope.launch {
+                try {
+                    val result = CoreUpdateRepository.importLocalCore(slot, uri)
+                    Toast.makeText(context, result.output, Toast.LENGTH_LONG).show()
+                    revision++
+                } finally {
+                    busy = false
+                }
+            }
+        }
+    }
+    val status = stringResource(if (installed) R.string.tools_update_core_status_installed else R.string.tools_update_core_status_not_installed)
+    val title = stringResource(R.string.proxy_core_import, core.label())
+    val details = stringResource(R.string.proxy_core_import_details, status, core.settingValue)
+    return CoreImportAction(title, details) {
+        if (core.localImport && !busy && pending == null) {
+            android.app.AlertDialog.Builder(context)
+                .setTitle(title)
+                .setMessage(context.getString(R.string.proxy_core_import_confirm, core.settingValue))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok) { _, _ ->
+                    pending = core.settingValue
+                    launcher.launch(arrayOf("*/*"))
+                }.show()
+        }
+    }
 }
 
 internal fun proxyConfigFileNameFromUri(context: Context, uri: Uri): String {

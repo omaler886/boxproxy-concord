@@ -893,7 +893,7 @@ object BoxDatabaseStore {
         return cursor.use { c ->
             if (!c.moveToFirst()) return null
             BoxRuntimeRepository.Profile(
-                coreName = c.getStringOrDefault(0, "mihomo"),
+                coreName = c.getStringOrDefault(0, ""),
                 mode = BoxRuntimeRepository.normalizeNetworkMode(c.getStringOrDefault(1, "tun")),
                 proxyMode = c.getStringOrDefault(2, "core"),
                 autoSyncConfig = c.getBoolean(3, true),

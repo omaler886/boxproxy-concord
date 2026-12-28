@@ -569,9 +569,9 @@ class BoxPersistentNotificationService : Service() {
         const val MAX_STATUS_READ_FAILURES = 3
         const val STATUS_READ_TIMEOUT_MS = 4_000L
         const val STATUS_READ_TIMEOUT_WAIT_MS = 8_000L
-        const val ACTION_OPEN_PANEL_SHEET = "com.boxproxy.box.action.OPEN_PANEL_SHEET"
+        const val ACTION_OPEN_PANEL_SHEET = com.box.app.BuildConfig.APPLICATION_ID + ".action.OPEN_PANEL_SHEET"
         const val ACTION_OPEN_PROXY_SELECTOR_SHEET =
-            "com.boxproxy.box.action.OPEN_PROXY_SELECTOR_SHEET"
+            com.box.app.BuildConfig.APPLICATION_ID + ".action.OPEN_PROXY_SELECTOR_SHEET"
         const val REQUEST_CODE_OPEN_APP = 100
         const val REQUEST_CODE_RELOAD = 101
         const val REQUEST_CODE_STOP = 102

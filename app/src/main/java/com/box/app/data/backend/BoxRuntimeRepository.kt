@@ -11,7 +11,7 @@ import java.util.Locale
 object BoxRuntimeRepository {
     private const val BOXCTL_ASSET_PREFIX = "boxctl"
     private const val DEFAULT_MIHOMO_CONFIG_ASSET_PATH = "box/mihomo/config.yaml"
-    private const val ROOT_BOOT_SCRIPT_PATH = "/data/adb/service.d/boxproxy-box.sh"
+    private const val ROOT_BOOT_SCRIPT_PATH = "/data/adb/service.d/boxproxy-concord.sh"
 
     data class Result<T>(
         val data: T? = null,
@@ -33,20 +33,19 @@ object BoxRuntimeRepository {
         val mihomoFile: File
             get() = coreFile("mihomo")
 
-        val startupConfigFile: File
-            get() = File(stateDir, "startup-config")
+        fun startupConfigFile(coreName: String): File =
+            File(homeDir, RootProxyCore.requireKnown(coreName).startupRelativePath)
 
         fun coreFile(coreName: String): File {
-            return File(binDir, BoxRuntimeRepository.normalizeCoreName(coreName))
+            return RootProxyCore.requireKnown(coreName).binary(binDir)
         }
 
         fun coreDir(coreName: String): File {
-            return File(homeDir, BoxRuntimeRepository.coreDirectoryName(coreName))
+            return RootProxyCore.requireKnown(coreName).directory(homeDir)
         }
 
         fun configFile(coreName: String, configName: String): File {
-            val normalizedCore = BoxRuntimeRepository.normalizeCoreName(coreName)
-            return File(coreDir(normalizedCore), configName.trim())
+            return RootProxyCore.requireKnown(coreName).configFile(homeDir, configName.trim())
         }
     }
 
@@ -144,7 +143,7 @@ object BoxRuntimeRepository {
             """
                 set -e
                 mkdir -p /data/adb/service.d
-                tmp=/data/adb/service.d/.boxproxy-box.sh.tmp
+                tmp=${shQuote("$ROOT_BOOT_SCRIPT_PATH.tmp")}
                 printf '%s' ${shQuote(script)} > "${'$'}tmp"
                 chmod 755 "${'$'}tmp"
                 chown root:root "${'$'}tmp" 2>/dev/null || true
@@ -361,14 +360,31 @@ object BoxRuntimeRepository {
         return BoxDatabaseStore.loadRuntimeProfile()
     }
 
+    @Synchronized
     fun saveProfile(profile: Profile): Result<Unit> {
+        val core = RootProxyCore.fromSettings(profile.coreName)
+            ?: return Result(error = text(R.string.common_unsupported_core))
+        if (profile.configName.isNotEmpty() && !core.acceptsConfig(profile.configName)) {
+            return Result(error = text(R.string.common_invalid_name))
+        }
         ensureDirs(paths())
-        BoxDatabaseStore.saveRuntimeProfile(profile)
+        BoxDatabaseStore.saveRuntimeProfile(profile.copy(
+            coreName = core.settingValue,
+            mode = core.networkMode(profile.mode)
+        ))
         return Result(data = Unit)
     }
 
-    fun updateProfile(transform: (Profile) -> Profile): Result<Unit> {
-        return saveProfile(transform(loadProfile()))
+    @Synchronized
+    fun updateProfile(
+        expectedCore: RootProxyCore? = null,
+        transform: (Profile) -> Profile
+    ): Result<Unit> {
+        val current = loadProfile()
+        if (expectedCore != null && RootProxyCore.fromSettings(current.coreName) != expectedCore) {
+            return Result(error = text(R.string.proxy_backend_save_failed))
+        }
+        return saveProfile(transform(current))
     }
 
     fun ensureDirs(paths: RuntimePaths = paths()) {
@@ -417,7 +433,10 @@ object BoxRuntimeRepository {
         if (configName.isBlank()) {
             return@withContext Result(error = text(R.string.runtime_config_not_selected))
         }
-        if (normalizeCoreName(profile.coreName) in setOf("xray", "v2fly")) {
+        val core = RootProxyCore.fromSettings(profile.coreName)
+            ?: return@withContext Result(error = text(R.string.common_unsupported_core))
+        if (!core.acceptsConfig(configName)) return@withContext Result(error = text(R.string.common_invalid_name))
+        if (core == RootProxyCore.Xray || core == RootProxyCore.V2fly) {
             return@withContext Result(error = text(R.string.startup_config_generate_unsupported))
         }
         val configFile = paths().configFile(profile.coreName, configName)
@@ -447,18 +466,9 @@ object BoxRuntimeRepository {
         return "'" + raw.replace("'", "'\\''") + "'"
     }
 
-    val supportedCoreNames: List<String> = listOf("mihomo", "sing-box", "xray", "v2fly", "hysteria")
+    val supportedCoreNames: List<String> = RootProxyCore.entries.map { it.settingValue }
 
-    fun normalizeCoreName(raw: String?): String {
-        val normalized = raw?.trim()?.lowercase(Locale.ROOT).orEmpty()
-        return when (normalized) {
-            "singbox" -> "sing-box"
-            "mihomo_smart" -> "mihomo"
-            "sing-box_ref1nd" -> "sing-box"
-            in supportedCoreNames -> normalized
-            else -> "mihomo"
-        }
-    }
+    fun normalizeCoreName(raw: String?): String = RootProxyCore.fromSettings(raw)?.settingValue.orEmpty()
 
     fun normalizeIpv6Mode(raw: String?, legacyEnabled: Boolean = true): String {
         return when (raw?.trim()?.lowercase(Locale.ROOT)) {
@@ -477,7 +487,7 @@ object BoxRuntimeRepository {
     }
 
     fun coreDirectoryName(coreName: String): String {
-        return normalizeCoreName(coreName)
+        return RootProxyCore.requireKnown(coreName).directoryName
     }
 
     fun configFileFor(profile: Profile): File {
@@ -489,5 +499,3 @@ object BoxRuntimeRepository {
         return AppApplication.appContext.getString(resId, *args)
     }
 }
-
-

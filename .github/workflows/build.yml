@@ -1,0 +1,76 @@
+name: Concord ARM64 debug
+
+on:
+  push:
+    branches: [concord]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  debug:
+    if: github.ref == 'refs/heads/concord'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      TARGET: aarch64-linux-android
+      NDK_VERSION: 28.2.13676358
+    steps:
+      - name: Clone trusted concord with negotiated object format
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git -c credential.helper="!gh auth git-credential" clone --single-branch --branch concord --no-tags --depth=1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "concord moved; retry this workflow on its latest commit" >&2; exit 1; }
+      - name: Set up Android and Rust
+        run: |
+          set -euo pipefail
+          echo "GRADLE_USER_HOME=$RUNNER_TEMP/gradle-concord" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target-concord" >> "$GITHUB_ENV"
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
+          sdkmanager --install "platforms;android-37.0" "build-tools;36.0.0" "ndk;$NDK_VERSION"
+          rustup toolchain install 1.97.0 --profile minimal --target "$TARGET"
+      - name: Cross-compile the in-tree ARM64 controller
+        run: |
+          set -euo pipefail
+          bin="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/${TARGET}29-clang"
+          export CC_aarch64_linux_android="$bin/${TARGET}29-clang"
+          export CXX_aarch64_linux_android="$bin/${TARGET}29-clang++"
+          export AR_aarch64_linux_android="$bin/llvm-ar"
+          python3 check_concord.py
+          python3 -m unittest discover -s maintenance -p "test_*.py"
+          cargo +1.97.0 test --locked --manifest-path native-upstream/boxctl/Cargo.toml
+          cargo +1.97.0 build --locked --manifest-path native-upstream/boxctl/Cargo.toml
+          python3 smoke_concord.py "$CARGO_TARGET_DIR/debug/boxctl"
+          cargo +1.97.0 build --locked --release --manifest-path native-upstream/boxctl/Cargo.toml --target "$TARGET"
+          install -Dm755 "$CARGO_TARGET_DIR/$TARGET/release/boxctl" app/src/main/assets/boxctl/arm64-v8a/boxctl
+      - name: Assemble isolated debug variant
+        env:
+          GITHUB_TOKEN: ${{ secrets.MIUIX_TOKEN || github.token }}
+          PACKAGES_USER: ${{ secrets.MIUIX_USER }}
+        run: |
+          set -euo pipefail
+          export GITHUB_ACTOR="${PACKAGES_USER:-$GITHUB_ACTOR}"
+          if ! bash ./gradlew --no-daemon --console=plain :app:testBoxDebugUnitTest :app:assembleBoxDebug > "$RUNNER_TEMP/gradle-concord.log" 2>&1; then
+            echo "::error::Gradle failed. Check SDK and GitHub Packages access (MIUIX_USER / MIUIX_TOKEN). Raw logs are not published."
+            exit 1
+          fi
+      - name: Verify identity and packaged controller bytes
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/box/debug/*.apk)
+          test "${#apks[@]}" -eq 1
+          test "$(apkanalyzer manifest application-id "${apks[0]}")" = com.boxproxy.box.concord
+          python3 check_concord.py --apk "${apks[0]}" --controller "$CARGO_TARGET_DIR/$TARGET/release/boxctl"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: concord-debug-${{ github.run_id }}-${{ github.run_attempt }}
+          path: app/build/outputs/apk/box/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7

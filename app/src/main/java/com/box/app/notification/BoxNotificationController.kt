@@ -20,12 +20,12 @@ import kotlinx.coroutines.launch
 object BoxNotificationController {
     private const val TAG = "BoxNotificationCtrl"
 
-    const val ACTION_SYNC = "com.boxproxy.box.notification.ACTION_SYNC"
-    const val ACTION_REFRESH = "com.boxproxy.box.notification.ACTION_REFRESH"
-    const val ACTION_STOP = "com.boxproxy.box.notification.ACTION_STOP"
-    const val ACTION_RESTART = "com.boxproxy.box.notification.ACTION_RESTART"
-    const val ACTION_RELOAD = "com.boxproxy.box.notification.ACTION_RELOAD"
-    const val EXTRA_ICON_VARIANT = "com.boxproxy.box.notification.EXTRA_ICON_VARIANT"
+    const val ACTION_SYNC = com.box.app.BuildConfig.APPLICATION_ID + ".notification.ACTION_SYNC"
+    const val ACTION_REFRESH = com.box.app.BuildConfig.APPLICATION_ID + ".notification.ACTION_REFRESH"
+    const val ACTION_STOP = com.box.app.BuildConfig.APPLICATION_ID + ".notification.ACTION_STOP"
+    const val ACTION_RESTART = com.box.app.BuildConfig.APPLICATION_ID + ".notification.ACTION_RESTART"
+    const val ACTION_RELOAD = com.box.app.BuildConfig.APPLICATION_ID + ".notification.ACTION_RELOAD"
+    const val EXTRA_ICON_VARIANT = com.box.app.BuildConfig.APPLICATION_ID + ".notification.EXTRA_ICON_VARIANT"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 

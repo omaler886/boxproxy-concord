@@ -1,7 +1,7 @@
 package com.box.app.notification
 
 object NotificationNavigation {
-    const val EXTRA_TARGET = "com.boxproxy.box.notification.EXTRA_TARGET"
+    const val EXTRA_TARGET = com.box.app.BuildConfig.APPLICATION_ID + ".notification.EXTRA_TARGET"
 
     const val TARGET_APP = "app"
     const val TARGET_PANEL = "panel"

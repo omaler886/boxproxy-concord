@@ -14,7 +14,8 @@ import java.util.concurrent.TimeUnit
 import kotlin.text.Charsets
 
 object ModuleFilesRepository {
-    const val STARTUP_CONFIG_RELATIVE_PATH = "run/state/startup-config"
+    fun startupConfigRelativePath(): String =
+        RootProxyCore.requireKnown(BoxRuntimeRepository.loadProfile().coreName).startupRelativePath
     const val DEFAULT_DOWNLOAD_USER_AGENT = "boxproxy"
 
     val BOX_ROOT_DIR: String
@@ -106,7 +107,7 @@ object ModuleFilesRepository {
         } else {
             "${currentRelativeDir.trimEnd('/')}/${name.trim()}"
         }
-        val resolved = resolveWithinRoot(nextRelativePath)
+        val resolved = resolveWithinRoot(nextRelativePath, forWrite = true)
         val target = resolved.data ?: return@withContext Result(error = resolved.error ?: appText(R.string.common_invalid_path))
 
         val existsResult = RootShellExecutor.execute("ls -d ${shQuote(target.path)} 2>/dev/null")
@@ -279,7 +280,7 @@ object ModuleFilesRepository {
         } else {
             "${currentRelativeDir.trimEnd('/')}/${fileName.trim()}"
         }
-        val resolved = resolveWithinRoot(nextRelativePath)
+        val resolved = resolveWithinRoot(nextRelativePath, forWrite = true)
         val targetPath = resolved.data?.path
             ?: return@withContext Result(error = resolved.error ?: appText(R.string.common_invalid_path))
 
@@ -333,7 +334,7 @@ object ModuleFilesRepository {
         } else {
             "${currentRelativeDir.trimEnd('/')}/${fileName.trim()}"
         }
-        val resolved = resolveWithinRoot(nextRelativePath)
+        val resolved = resolveWithinRoot(nextRelativePath, forWrite = true)
         val target = resolved.data ?: return@withContext Result(error = resolved.error ?: appText(R.string.common_invalid_path))
         val parentDir = target.parentFile ?: return@withContext Result(error = appText(R.string.common_invalid_path))
         val appTemp = File.createTempFile("box_import_", "_${target.name}", AppApplication.appContext.cacheDir)
@@ -416,6 +417,9 @@ object ModuleFilesRepository {
         val target = resolved.data ?: return@withContext Result(error = resolved.error ?: appText(R.string.common_invalid_path))
         val parentDir = target.parentFile ?: return@withContext Result(error = appText(R.string.common_invalid_path))
         val destPath = File(parentDir, newName.trim())
+        if (RootProxyCore.reservedBinary(rootCanonical, destPath)) {
+            return@withContext Result(error = appText(R.string.proxy_core_use_import))
+        }
         val existsResult = RootShellExecutor.execute("ls -d ${shQuote(destPath.path)} 2>/dev/null")
         if (existsResult.isSuccess) return@withContext Result(error = appText(R.string.common_already_exists))
         val command = "mv ${shQuote(target.path)} ${shQuote(destPath.path)}"
@@ -426,7 +430,7 @@ object ModuleFilesRepository {
     suspend fun updateFile(relativePath: String, url: String): Result<Unit> = withContext(Dispatchers.IO) {
         val normalized = normalizeRelativePath(relativePath)
         if (normalized.isBlank()) return@withContext Result(error = appText(R.string.common_invalid_path))
-        val resolved = resolveWithinRoot(normalized)
+        val resolved = resolveWithinRoot(normalized, forWrite = true)
         val targetPath = resolved.data?.path
             ?: return@withContext Result(error = resolved.error ?: appText(R.string.common_invalid_path))
 
@@ -465,7 +469,8 @@ object ModuleFilesRepository {
     }
 
     fun isStartupConfigPath(relativePath: String): Boolean {
-        return normalizeRelativePath(relativePath) == STARTUP_CONFIG_RELATIVE_PATH
+        val path = normalizeRelativePath(relativePath)
+        return RootProxyCore.entries.any { it.startupRelativePath == path }
     }
 
     fun editorSyntaxPath(relativePath: String): String {
@@ -485,13 +490,21 @@ object ModuleFilesRepository {
         return null
     }
 
-    private fun resolveWithinRoot(relativeOrAbs: String): Result<File> {
+    private fun resolveWithinRoot(relativeOrAbs: String, forWrite: Boolean = false): Result<File> {
         val target = when {
             relativeOrAbs.isBlank() -> rootCanonical
             relativeOrAbs.startsWith("/") -> File(relativeOrAbs)
             else -> File(rootCanonical, relativeOrAbs)
         }
-        val canonical = runCatching { target.canonicalFile }.getOrElse { target.absoluteFile }
+        val canonical = runCatching { target.canonicalFile }.getOrNull()
+            ?: return Result(error = appText(R.string.common_invalid_path))
+        if (forWrite && RootProxyCore.reservedBinary(rootCanonical, canonical)) {
+            return Result(error = appText(R.string.proxy_core_use_import))
+        }
+        // Do not follow a symlink or traversal from a config directory into a different slot.
+        if (canonical != target.absoluteFile && target.absolutePath.removePrefix("${rootCanonical.path}/").substringBefore('/') in BoxRuntimeRepository.supportedCoreNames) {
+            return Result(error = appText(R.string.common_invalid_path))
+        }
         val rootPath = rootCanonical.path
         val targetPath = canonical.path
         return if (targetPath == rootPath || targetPath.startsWith("$rootPath${File.separator}")) {

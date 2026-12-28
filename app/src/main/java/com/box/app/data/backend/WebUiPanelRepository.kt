@@ -14,10 +14,11 @@ object WebUiPanelRepository {
     suspend fun loadLocalPanelUrl(): Result = withContext(Dispatchers.IO) {
         val profile = BoxRuntimeRepository.loadProfile()
         val binName = BoxRuntimeRepository.normalizeCoreName(profile.coreName)
-        val configPath = BoxRuntimeRepository.paths().startupConfigFile.absolutePath
+        if (binName.isEmpty()) return@withContext Result(error = appText(R.string.common_unsupported_core))
+        val configPath = BoxRuntimeRepository.paths().startupConfigFile(binName).absolutePath
 
         val port = when (binName) {
-            "mihomo" -> loadYamlExternalControllerPort(configPath)
+            "mihomo", "meow", "concord", "concord-smart" -> loadYamlExternalControllerPort(configPath)
             "sing-box" -> loadSingBoxExternalControllerPort(configPath)
             else -> null
         } ?: return@withContext Result(error = appText(R.string.home_api_config_error_external_controller))

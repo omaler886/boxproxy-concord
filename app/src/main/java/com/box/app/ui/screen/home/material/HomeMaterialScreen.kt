@@ -99,6 +99,7 @@ import com.box.app.data.backend.HomeSystemDetailsRepository
 import com.box.app.data.backend.HomeServiceRepository
 import com.box.app.data.backend.HomeSubscriptionRepository
 import com.box.app.data.backend.HomeUiPreferencesRepository
+import com.box.app.ui.screen.settings.labelResource
 import com.box.app.data.backend.ProxySettingsRepository
 import com.box.app.data.backend.SubStoreRepository
 import com.box.app.ui.component.material.MaterialSegmentedGroup
@@ -201,15 +202,6 @@ fun HomeMaterialScreen(
             uptimeText = uptimeText
         )
     }
-    val coreNameMap = remember {
-        mapOf(
-            ProxySettingsRepository.RootProxyCore.Mihomo to R.string.proxy_core_mihomo,
-            ProxySettingsRepository.RootProxyCore.SingBox to R.string.proxy_core_sing_box,
-            ProxySettingsRepository.RootProxyCore.Xray to R.string.proxy_core_xray,
-            ProxySettingsRepository.RootProxyCore.V2fly to R.string.proxy_core_v2fly,
-            ProxySettingsRepository.RootProxyCore.Hysteria to R.string.proxy_core_hysteria
-        )
-    }
     val runModeMap = remember {
         mapOf(
             ProxySettingsRepository.RootProxyRunMode.Tun to R.string.proxy_mode_tun,
@@ -223,7 +215,7 @@ fun HomeMaterialScreen(
         if (!isPageActive) return@LaunchedEffect
         val result = ProxySettingsRepository.loadBasicProxyConfig()
         val data = result.data ?: return@LaunchedEffect
-        coreName = context.getString(coreNameMap[data.core] ?: R.string.proxy_core_mihomo)
+        coreName = context.getString(data.core.labelResource)
         modeName = context.getString(runModeMap[data.runMode] ?: R.string.proxy_mode_tun)
         activeConfigName = data.activeConfigName.orEmpty()
     }

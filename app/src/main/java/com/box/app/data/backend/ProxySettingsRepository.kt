@@ -22,53 +22,6 @@ object ProxySettingsRepository {
         val error: String? = null
     )
 
-    enum class RootProxyCore(
-        val settingValue: String,
-        val activeConfigKey: String,
-        val directoryName: String,
-        val allowedSuffixes: Set<String>
-    ) {
-        Mihomo(
-            settingValue = "mihomo",
-            activeConfigKey = "name_mihomo_config",
-            directoryName = "mihomo",
-            allowedSuffixes = setOf(".yaml", ".yml")
-        ),
-        SingBox(
-            settingValue = "sing-box",
-            activeConfigKey = "name_sing_config",
-            directoryName = "sing-box",
-            allowedSuffixes = setOf(".json")
-        ),
-        Xray(
-            settingValue = "xray",
-            activeConfigKey = "name_xray_config",
-            directoryName = "xray",
-            allowedSuffixes = setOf(".json")
-        ),
-        V2fly(
-            settingValue = "v2fly",
-            activeConfigKey = "name_v2fly_config",
-            directoryName = "v2fly",
-            allowedSuffixes = setOf(".json")
-        ),
-        Hysteria(
-            settingValue = "hysteria",
-            activeConfigKey = "name_hysteria_config",
-            directoryName = "hysteria",
-            allowedSuffixes = setOf(".yaml", ".yml")
-        );
-
-        companion object {
-            fun available(): List<RootProxyCore> = listOf(Mihomo, SingBox, Xray, V2fly, Hysteria)
-            fun default(): RootProxyCore = Mihomo
-            fun fromSettings(binName: String?): RootProxyCore? {
-                val normalized = BoxRuntimeRepository.normalizeCoreName(binName)
-                return available().firstOrNull { it.settingValue == normalized }
-            }
-        }
-    }
-
     enum class RootProxyRunMode(val settingValue: String) {
         Tun("tun"),
         TProxy("tproxy"),
@@ -159,13 +112,14 @@ object ProxySettingsRepository {
     suspend fun loadBasicProxyConfig(): Result<BasicProxyConfig> = withContext(Dispatchers.IO) {
         BoxRuntimeRepository.ensureDirs()
         val profile = BoxRuntimeRepository.loadProfile()
-        val activeConfigName = profile.configName.takeIf { it.isNotBlank() }
-        val core = RootProxyCore.fromSettings(profile.coreName) ?: RootProxyCore.default()
+        val core = RootProxyCore.fromSettings(profile.coreName)
+            ?: return@withContext Result(error = appText(R.string.common_unsupported_core))
+        val activeConfigName = profile.configName.takeIf(core::acceptsConfig)
         val configFilesResult = listConfigFiles(core, activeConfigName)
         Result(
             data = BasicProxyConfig(
                 core = core,
-                runMode = RootProxyRunMode.fromSettingValue(profile.mode) ?: RootProxyRunMode.Tun,
+                runMode = RootProxyRunMode.fromSettingValue(core.networkMode(profile.mode)) ?: RootProxyRunMode.Tun,
                 ipv6Mode = RootIpv6Mode.fromSettingValue(profile.ipv6Mode),
                 autoModifyConfigEnabled = profile.autoSyncConfig,
                 activeConfigName = activeConfigName,
@@ -223,13 +177,23 @@ object ProxySettingsRepository {
         )
     }
 
-    suspend fun updateCurrentCore(core: RootProxyCore): Result<Unit> {
-        return updateProfile { profile ->
-            profile.copy(
-                coreName = core.settingValue,
-                configName = ""
-            )
+    suspend fun updateCurrentCore(core: RootProxyCore): Result<Unit> = withContext(Dispatchers.IO) {
+        val previous = RootProxyCore.fromSettings(BoxRuntimeRepository.loadProfile().coreName)
+        if (previous == core) return@withContext Result(data = Unit)
+        if ((previous?.localImport == true || core.localImport) && BoxServiceStatusReader.currentCorePid() != null) {
+            return@withContext Result(error = appText(R.string.proxy_core_stop_first))
         }
+        val prefs = AppApplication.appContext.getSharedPreferences(CORE_UPDATE_PREFS_NAME, Context.MODE_PRIVATE)
+        val saved = prefs.getString(core.activeConfigKey, null)
+            ?.takeIf { core.acceptsConfig(it) && configFile(core, it).isFile }.orEmpty()
+        val result = BoxRuntimeRepository.updateProfile(expectedCore = previous) { profile ->
+            // Keep each core’s own selection when switching away, including an explicit deselection.
+            previous?.let { prefs.edit().putString(it.activeConfigKey, profile.configName).apply() }
+            profile.copy(coreName = core.settingValue, configName = saved, mode = core.networkMode(profile.mode))
+        }
+        if (result.data == null) return@withContext Result(error = result.error)
+        ClashApiClient.invalidateConfigCache()
+        Result(data = Unit)
     }
 
     suspend fun updateRunMode(mode: RootProxyRunMode): Result<Unit> {
@@ -248,19 +212,17 @@ object ProxySettingsRepository {
         core: RootProxyCore,
         fileName: String
     ): Result<Unit> {
-        validateCore(core)?.let { return Result(error = it) }
         val trimmed = fileName.trim()
         if (trimmed.isNotEmpty()) {
             validateConfigFileName(core, trimmed)?.let { return Result(error = it) }
         }
-        return updateProfile { it.copy(configName = trimmed) }
+        return updateProfile(expectedCore = core) { it.copy(configName = trimmed) }
     }
 
     suspend fun createConfigFile(
         core: RootProxyCore,
         fileName: String
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        validateCore(core)?.let { return@withContext Result(error = it) }
         validateConfigFileName(core, fileName)?.let { return@withContext Result(error = it) }
         val result = ModuleFilesRepository.createItem(
             currentRelativeDir = core.directoryName,
@@ -275,7 +237,6 @@ object ProxySettingsRepository {
         fileName: String,
         content: ByteArray
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        validateCore(core)?.let { return@withContext Result(error = it) }
         validateConfigFileName(core, fileName)?.let { return@withContext Result(error = it) }
         val result = ModuleFilesRepository.importFile(
             currentRelativeDir = core.directoryName,
@@ -291,7 +252,6 @@ object ProxySettingsRepository {
         fileName: String,
         userAgent: String = ModuleFilesRepository.DEFAULT_DOWNLOAD_USER_AGENT
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        validateCore(core)?.let { return@withContext Result(error = it) }
         validateConfigFileName(core, fileName)?.let { return@withContext Result(error = it) }
 
         try {
@@ -433,16 +393,17 @@ object ProxySettingsRepository {
     }
 
     private suspend fun updateProfile(
+        expectedCore: RootProxyCore? = null,
         transform: (BoxRuntimeRepository.Profile) -> BoxRuntimeRepository.Profile
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        val result = BoxRuntimeRepository.updateProfile(transform)
+        val result = BoxRuntimeRepository.updateProfile(expectedCore, transform)
         if (result.data != null) Result(data = Unit) else Result(error = result.error)
     }
 
     private suspend fun updateResourceProfile(
         transform: (BoxRuntimeRepository.Profile) -> BoxRuntimeRepository.Profile
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        val result = BoxRuntimeRepository.updateProfile(transform)
+        val result = BoxRuntimeRepository.updateProfile(transform = transform)
         if (result.data == null) {
             return@withContext Result(error = result.error)
         }
@@ -465,7 +426,6 @@ object ProxySettingsRepository {
         core: RootProxyCore,
         activeConfigName: String?
     ): Result<List<ProxyConfigFile>> = withContext(Dispatchers.IO) {
-        validateCore(core)?.let { return@withContext Result(error = it) }
         val dir = configDir(core)
         dir.mkdirs()
         val files = dir.listFiles()
@@ -473,11 +433,7 @@ object ProxySettingsRepository {
             .asSequence()
             .filter { it.isFile }
             .map { it.name }
-            .filter { fileName ->
-                core.allowedSuffixes.any { suffix ->
-                    fileName.lowercase(Locale.ROOT).endsWith(suffix)
-                }
-            }
+            .filter(core::acceptsConfig)
             .distinct()
             .sortedBy { it.lowercase(Locale.ROOT) }
             .map { fileName ->
@@ -509,20 +465,10 @@ object ProxySettingsRepository {
         return File(configDir(core), fileName.trim())
     }
 
-    private fun validateCore(core: RootProxyCore): String? {
-        return if (RootProxyCore.available().contains(core)) null else appText(R.string.common_unsupported_core)
-    }
-
     private fun validateConfigFileName(core: RootProxyCore, fileName: String): String? {
         val trimmed = fileName.trim()
-        if (trimmed.isBlank()) return appText(R.string.common_invalid_name)
-        if (trimmed == "." || trimmed == "..") return appText(R.string.common_invalid_name)
-        if (trimmed.contains('/')) return appText(R.string.common_invalid_name)
-        if (trimmed.contains('\u0000')) return appText(R.string.common_invalid_name)
-        val lowerName = trimmed.lowercase(Locale.ROOT)
-        if (core.allowedSuffixes.none { lowerName.endsWith(it) }) {
-            return appText(R.string.common_unsupported_config_file_type)
-        }
+        if (trimmed.isEmpty()) return appText(R.string.common_invalid_name)
+        if (!core.acceptsConfig(trimmed)) return appText(R.string.common_unsupported_config_file_type)
         return null
     }
 }

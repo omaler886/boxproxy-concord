@@ -81,6 +81,43 @@ object CoreUpdateRepository {
             .build()
     }
 
+    /** Only a user-confirmed, still-selected local slot may be replaced. Never infer it from a filename. */
+    suspend fun importLocalCore(core: RootProxyCore, uri: android.net.Uri): Result = withContext(Dispatchers.IO) {
+        if (!core.localImport) return@withContext Result(false, appText(R.string.common_unsupported_core))
+        val context = AppApplication.appContext
+        val paths = BoxRuntimeRepository.paths()
+        val target = core.binary(paths.binDir)
+        var temp: File? = null
+        try {
+            if (BoxServiceStatusReader.currentCorePid() != null) {
+                return@withContext Result(false, appText(R.string.proxy_core_stop_first))
+            }
+            paths.binDir.mkdirs()
+            val staged = File.createTempFile(".import-", ".tmp", paths.binDir)
+            temp = staged
+            val valid = context.contentResolver.openInputStream(uri)?.use { CoreBinary.stage(it, staged) }
+            if (valid != true) return@withContext Result(false, appText(R.string.proxy_core_invalid_binary))
+            if (BoxServiceStatusReader.currentCorePid() != null) {
+                return@withContext Result(false, appText(R.string.proxy_core_stop_first))
+            }
+            synchronized(BoxRuntimeRepository) {
+                if (RootProxyCore.fromSettings(BoxRuntimeRepository.loadProfile().coreName) != core) {
+                    return@synchronized Result(false, appText(R.string.proxy_backend_save_failed))
+                }
+                if (!staged.setExecutable(true, false) || !staged.renameTo(target)) {
+                    return@synchronized Result(false, appText(R.string.core_update_write_failed_path, target.absolutePath))
+                }
+                Result(true, appText(R.string.proxy_core_import_success, core.settingValue))
+            }
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Result(false, error.message ?: appText(R.string.core_update_write_failed))
+        } finally {
+            temp?.delete()
+        }
+    }
+
     suspend fun updateCore(coreName: String): Result = withContext(Dispatchers.IO) {
         val requestedCore = normalizeRequestedCoreName(coreName)
         val workDir = File(AppApplication.appContext.cacheDir, "core_update")
@@ -121,6 +158,7 @@ object CoreUpdateRepository {
     suspend fun loadLocalCoreStates(coreNames: List<String>): Map<String, LocalCoreState> =
         withContext(Dispatchers.IO) {
             val normalizedNames = coreNames.map(::normalizeRequestedCoreName)
+                .filter { RootProxyCore.fromSettings(it) != null }
             val targetStates = mutableMapOf<String, TargetCoreState>()
             normalizedNames
                 .map(::targetCoreName)
@@ -184,7 +222,6 @@ object CoreUpdateRepository {
 
     private fun normalizeRequestedCoreName(coreName: String): String {
         return when (val normalized = coreName.trim().lowercase(Locale.ROOT)) {
-            "" -> "mihomo"
             "mihomosmart", "mihomo-smart" -> "mihomo_smart"
             "singbox" -> "sing-box"
             "singbox_ref1nd", "singbox-ref1nd", "sing-box-ref1nd" -> "sing-box_ref1nd"

@@ -853,8 +853,11 @@ object RuleRepository {
     private suspend fun loadRuleProviderContext(): ProviderConfigContext {
         val profile = BoxRuntimeRepository.loadProfile()
         val paths = BoxRuntimeRepository.paths()
-        val binName = BoxRuntimeRepository.normalizeCoreName(profile.coreName)
-        val binPath = paths.coreFile(binName).absolutePath
+        val core = RootProxyCore.fromSettings(profile.coreName)
+        if (core == null || !core.acceptsConfig(profile.configName)) {
+            return ProviderConfigContext(sources = emptyMap(), binPath = "")
+        }
+        val binPath = paths.coreFile(core.settingValue).absolutePath
         val configPath = BoxRuntimeRepository.configFileFor(profile).absolutePath
         val configText = RootShellExecutor.execute(
             "cat ${shQuote(configPath)} 2>/dev/null || true",

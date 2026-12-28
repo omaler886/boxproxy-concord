@@ -176,24 +176,23 @@ object HomeServiceControlRepository {
                 output = boxctl.error ?: text(R.string.runtime_boxctl_unavailable)
             )
         }
-        BoxRuntimeRepository.loadProfile()
-        val paths = BoxRuntimeRepository.paths()
-        val profile = BoxRuntimeRepository.loadProfile()
-        val coreFile = paths.coreFile(profile.coreName)
-        val configName = profile.configName.trim()
-        if (!coreFile.exists()) {
-            return Result(
-                isSuccess = false,
-                output = text(R.string.runtime_core_not_detected, coreFile.absolutePath)
-            )
-        }
         if (action == "up" || action == "restart") {
+            val paths = BoxRuntimeRepository.paths()
+            val profile = BoxRuntimeRepository.loadProfile()
+            val core = RootProxyCore.fromSettings(profile.coreName)
+                ?: return Result(false, text(R.string.common_unsupported_core))
+            val coreFile = paths.coreFile(core.settingValue)
+            if (!coreFile.isFile || coreFile.length() <= 0L) {
+                return Result(false, text(R.string.runtime_core_not_detected, coreFile.absolutePath))
+            }
+            val configName = profile.configName.trim()
             if (configName.isBlank()) {
                 return Result(
                     isSuccess = false,
                     output = text(R.string.runtime_config_not_selected)
                 )
             }
+            if (!core.acceptsConfig(configName)) return Result(false, text(R.string.common_invalid_name))
             val configFile = paths.configFile(profile.coreName, configName)
             if (!configFile.isFile) {
                 return Result(
