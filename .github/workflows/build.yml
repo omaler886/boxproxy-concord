@@ -67,6 +67,13 @@ jobs:
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
           cargo +1.97.0 build --locked --release --manifest-path native-upstream/boxctl/Cargo.toml --target "$TARGET"
           install -Dm755 "$CARGO_TARGET_DIR/$TARGET/release/boxctl" app/src/main/assets/boxctl/arm64-v8a/boxctl
+      - name: Install pinned Gradle without relying on shell wrapper settings
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.1'
+          cache-disabled: true
+          add-job-summary: never
+          build-scan-publish: false
       - name: Assemble isolated debug variant
         env:
           GITHUB_TOKEN: ${{ secrets.MIUIX_TOKEN || github.token }}
@@ -74,8 +81,23 @@ jobs:
         run: |
           set -euo pipefail
           export GITHUB_ACTOR="${PACKAGES_USER:-$GITHUB_ACTOR}"
-          if ! bash ./gradlew --no-daemon --console=plain :app:testBoxDebugUnitTest :app:assembleBoxDebug > "$RUNNER_TEMP/gradle-concord.log" 2>&1; then
-            echo "::error::Gradle failed. Check SDK and GitHub Packages access (MIUIX_USER / MIUIX_TOKEN). Raw logs are not published."
+          test -x "$JAVA_HOME/bin/java"
+          gradle --version
+          log="$RUNNER_TEMP/gradle-concord.log"
+          if ! gradle --no-daemon --max-workers=3 --console=plain :app:testBoxDebugUnitTest :app:assembleBoxDebug > "$log" 2>&1; then
+            python3 - "$log" <<'PY'
+          import pathlib, re, sys
+          data = pathlib.Path(sys.argv[1]).read_text(errors="replace")
+          categories = ["Could not resolve", "Could not find", "No matching variant", "401 Unauthorized", "403 Forbidden", "Could not download", "failed to find target", "SDK location not found", "Failed to install", "Compilation error", "out of memory", "Java installation", "No space left", "timed out", "Connection reset", "daemon disappeared", "unsupported class file", "requires Java", "failed to apply plugin", "could not determine", "cannot run program", "permission denied", "was not found in any of the following sources", "Android resource linking failed", "is not a valid Android SDK", "license for package", "failed to transform", "inconsistent JVM-target", "Miuix", "Could not load wrapper", "failed to calculate", "toolchain", "GitHub Packages"]
+          for category in categories:
+              if category.lower() in data.lower():
+                  print("::notice::Gradle diagnostic: " + category)
+          for task in sorted(set(re.findall(r"^> Task (:[A-Za-z0-9:_-]+) FAILED$", data, re.M))):
+              print("::error::Failed task " + task)
+          for name in sorted(set(re.findall(r"(?:file:[^ ]*/)?([A-Za-z0-9_-]+[.]kt(?:s)?:[0-9]+:[0-9]+)", data))):
+              print("::notice::Source location " + name)
+          PY
+            echo "::error::Gradle build failed. Only predefined diagnostic labels and source locations are published."
             exit 1
           fi
       - name: Verify identity and packaged controller bytes
